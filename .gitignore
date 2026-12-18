@@ -1,0 +1,13 @@
+/target
+/.vs
+/node_modules
+/dist
+/release
+/frontend-build-check
+/tsconfig.tsbuildinfo
+/.env
+/data
+*.db
+*.db-shm
+*.db-wal
+.tauri

@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "games": [
+    {
+      "id": "roblox",
+      "name": "Roblox",
+      "applications": ["Roblox", "Roblox Player", "Roblox Studio", "Roblox Player for Windows"],
+      "executable_names": ["RobloxPlayerBeta.exe", "RobloxPlayerLauncher.exe", "RobloxStudioBeta.exe", "RobloxPlayerInstaller.exe", "RobloxCrashHandler.exe"],
+      "installer_names": ["RobloxPlayerInstaller.exe", "RobloxPlayerInstaller.msi"]
+    },
+    {
+      "id": "minecraft",
+      "name": "Minecraft và launcher Minecraft",
+      "applications": ["Minecraft", "Minecraft Launcher", "Minecraft for Windows", "Minecraft: Java Edition", "TLauncher", "Prism Launcher", "MultiMC", "ATLauncher", "CurseForge", "HMCL", "PCL"],
+      "executable_names": ["Minecraft.exe", "MinecraftLauncher.exe", "Minecraft.Windows.exe", "MinecraftInstaller.exe", "TLauncher.exe", "TLauncher-2.0.exe", "PrismLauncher.exe", "MultiMC.exe", "ATLauncher.exe", "HMCL.exe", "PCL.exe", "Plain Craft Launcher.exe"],
+      "installer_names": ["MinecraftInstaller.exe", "MinecraftInstaller.msi", "MinecraftLauncher.exe", "TLauncher.exe", "PrismLauncher.exe", "MultiMC.exe", "ATLauncher.exe", "HMCL.exe", "PCL.exe"]
+    },
+    {
+      "id": "steam",
+      "name": "Steam và game Steam phổ biến",
+      "applications": ["Steam", "Steam Client", "Counter-Strike 2", "Dota 2", "Terraria", "Stardew Valley", "Among Us"],
+      "executable_names": ["Steam.exe", "SteamSetup.exe", "cs2.exe", "dota2.exe", "Terraria.exe", "Stardew Valley.exe", "StardewValley.exe", "Among Us.exe", "AmongUs.exe"],
+      "installer_names": ["SteamSetup.exe"]
+    },
+    {
+      "id": "epic_fortnite",
+      "name": "Epic Games và Fortnite",
+      "applications": ["Epic Games Launcher", "Epic Games", "Fortnite"],
+      "executable_names": ["EpicGamesLauncher.exe", "EpicInstaller.exe", "FortniteLauncher.exe", "FortniteClient-Win64-Shipping.exe", "FortniteClient-Win64-Shipping_EAC_EOS.exe"],
+      "installer_names": ["EpicInstaller.exe", "EpicGamesLauncherInstaller.msi", "FortniteInstaller.exe"]
+    },
+    {
+      "id": "riot",
+      "name": "Riot Games, League of Legends và VALORANT",
+      "applications": ["Riot Client", "Riot Client Services", "League of Legends", "VALORANT"],
+      "executable_names": ["RiotClientServices.exe", "RiotClientUx.exe", "RiotClientUxRender.exe", "LeagueClient.exe", "LeagueClientUx.exe", "LeagueClientUxRender.exe", "League of Legends.exe", "VALORANT.exe", "VALORANT-Win64-Shipping.exe"],
+      "installer_names": ["RiotClientInstaller.exe", "LeagueOfLegends.exe", "VALORANT.exe"]
+    },
+    {
+      "id": "blizzard",
+      "name": "Battle.net và game Blizzard",
+      "applications": ["Battle.net", "Blizzard Battle.net", "Overwatch", "World of Warcraft", "Hearthstone", "Diablo IV"],
+      "executable_names": ["Battle.net.exe", "Blizzard Battle.net.exe", "Overwatch.exe", "Wow.exe", "Hearthstone.exe", "Diablo IV.exe", "SC2.exe"],
+      "installer_names": ["Battle.net-Setup.exe", "Battle.net-Setup.msi"]
+    },
+    {
+      "id": "hoyoverse",
+      "name": "HoYoverse: Genshin, Honkai và Zenless",
+      "applications": ["HoYoPlay", "Genshin Impact", "Honkai: Star Rail", "Honkai Star Rail", "Zenless Zone Zero"],
+      "executable_names": ["HoYoPlay.exe", "GenshinImpact.exe", "YuanShen.exe", "StarRail.exe", "ZenlessZoneZero.exe"],
+      "installer_names": ["HoYoPlay.exe", "GenshinImpact_install.exe", "StarRail_setup.exe", "ZenlessZoneZero.exe"]
+    },
+    {
+      "id": "wuthering_waves",
+      "name": "Wuthering Waves",
+      "applications": ["Wuthering Waves", "WutheringWaves"],
+      "executable_names": ["WutheringWaves.exe", "Wuthering Waves.exe"],
+      "installer_names": ["WutheringWaves.exe", "WutheringWavesLauncher.exe"]
+    },
+    {
+      "id": "ea_apex_fc",
+      "name": "EA app, Apex Legends và EA Sports FC",
+      "applications": ["EA app", "EA Desktop", "Apex Legends", "EA SPORTS FC 24", "EA SPORTS FC 25", "EA SPORTS FC 26"],
+      "executable_names": ["EADesktop.exe", "EALauncher.exe", "r5apex.exe", "r5apex_dx12.exe", "FC24.exe", "FC25.exe", "FC26.exe"],
+      "installer_names": ["EAappInstaller.exe", "EADesktopInstaller.exe"]
+    },
+    {
+      "id": "ubisoft",
+      "name": "Ubisoft Connect và game Ubisoft",
+      "applications": ["Ubisoft Connect", "Ubisoft Game Launcher", "Rainbow Six Siege", "Assassin's Creed"],
+      "executable_names": ["UbisoftConnect.exe", "UbisoftGameLauncher.exe", "RainbowSix.exe", "RainbowSix_Vulkan.exe", "ACValhalla.exe", "ACMirage.exe"],
+      "installer_names": ["UbisoftConnectInstaller.exe"]
+    },
+    {
+      "id": "rockstar",
+      "name": "Rockstar, Grand Theft Auto và Red Dead Redemption",
+      "applications": ["Rockstar Games Launcher", "Grand Theft Auto V", "Grand Theft Auto V Enhanced", "Red Dead Redemption 2"],
+      "executable_names": ["RockstarGamesLauncher.exe", "GTA5.exe", "GTA5_Enhanced.exe", "PlayGTAV.exe", "RDR2.exe"],
+      "installer_names": ["Rockstar-Games-Launcher.exe"]
+    },
+    {
+      "id": "pubg",
+      "name": "PUBG: Battlegrounds",
+      "applications": ["PUBG: BATTLEGROUNDS", "PUBG Battlegrounds", "PUBG"],
+      "executable_names": ["TslGame.exe", "TslGame_BE.exe", "ExecPubg.exe"],
+      "installer_names": ["PUBGInstaller.exe"]
+    },
+    {
+      "id": "fall_guys",
+      "name": "Fall Guys",
+      "applications": ["Fall Guys", "Fall Guys: Ultimate Knockout"],
+      "executable_names": ["FallGuys_client_game.exe", "FallGuys_client.exe"],
+      "installer_names": []
+    },
+    {
+      "id": "elden_ring",
+      "name": "Elden Ring",
+      "applications": ["ELDEN RING", "ELDEN RING NIGHTREIGN"],
+      "executable_names": ["eldenring.exe", "nightreign.exe"],
+      "installer_names": []
+    }
+  ]
+}

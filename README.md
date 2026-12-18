@@ -1,0 +1,96 @@
+# School App Control
+
+Nền tảng quản lý phòng máy trường học. Dự án gồm API Axum/SQLite, giao diện React/TypeScript, Windows Agent và Screen Client để quản lý máy/phòng, kiểm kê phần mềm, chia sẻ màn hình được học sinh chấp thuận, điều khiển chuột/phím giới hạn, yêu cầu cho phép ứng dụng, quy tắc và cảnh báo.
+
+## Trạng thái
+
+Dashboard, quản lý máy/phòng, đăng nhập và phân quyền đã hoạt động. Agent gửi heartbeat, phần cứng, inventory ứng dụng Windows và yêu cầu cách ly EXE/MSI. Screen Client chạy dưới người dùng đang đăng nhập, yêu cầu xác nhận xem/điều khiển và gửi ảnh JPEG khoảng một khung hình/giây; lệnh điều khiển bị giới hạn. Giáo viên xem thumbnail theo phòng và chỉ có thể điều khiển phiên được học sinh chấp thuận. Quản trị viên quản lý allowlist/blocklist và cảnh báo. File chỉ được cho phép sau khi Defender báo sạch. Mật khẩu được băm PBKDF2-HMAC-SHA256; session có hạn 12 giờ. Database mới không chứa số liệu máy/phòng giả.
+
+Agent theo dõi Downloads, cách ly `.exe`/`.msi`, tự từ chối file khớp danh mục game mặc định và áp dụng AppLocker để chặn trước khi chạy các tên game đã biết. File bị đổi tên hoặc game chưa có trong danh mục vẫn có thể lọt; chặn mọi ứng dụng không được duyệt cần allowlist AppLocker/WDAC riêng và có thể chặn nhầm phần mềm học tập. Xem [hướng dẫn Windows Agent và máy chủ](deploy/windows/README.md).
+
+## Yêu cầu
+
+- Rust stable (edition 2024; rustc 1.85 trở lên) và Cargo
+- Node.js 20+ / npm
+- MSVC Build Tools với C++ workload để build Windows
+
+## Chạy trong môi trường phát triển
+
+Terminal 1, từ thư mục gốc:
+
+```powershell
+cargo run -p sac-server
+```
+
+API mặc định lắng nghe `127.0.0.1:8787`; SQLite tự khởi tạo tại `data/sac.db` và migration chạy khi server khởi động. Có thể đặt `SAC_LISTEN` và `SAC_DATABASE_URL` để thay đổi cấu hình. Không bind API ra LAN trước khi hoàn tất TLS và xác thực.
+
+Terminal 2:
+
+```powershell
+npm install
+npm run dev
+```
+
+Mở URL Vite hiển thị trong terminal. Màn hình đăng nhập mặc định gọi API ở `127.0.0.1:8787`. Bản desktop phát triển chạy bằng `npm run tauri dev`; tạo EXE trực tiếp bằng `npm run tauri build -- --no-bundle` (cần WebView2 và MSVC).
+
+## API
+
+- `GET /api/health` — kiểm tra API
+- `POST /api/auth/login` — đăng nhập, trả session token
+- `POST /api/auth/register` — tự tạo tài khoản Giáo viên; tên đăng nhập 3–32 ký tự, mật khẩu 12–128 ký tự
+- `GET /api/auth/me` — thông tin tài khoản của session
+- `POST /api/auth/logout` — thu hồi session
+- `GET /api/dashboard` — tổng hợp số liệu từ SQLite
+- `GET /api/computers` — danh sách máy
+- `GET /api/computers/{id}` — chi tiết máy
+- `POST /api/computers` — thêm máy (`hostname` bắt buộc; `room` phải là phòng đã tạo)
+- `PUT /api/computers/{id}/room` — phân phòng hoặc bỏ phân phòng (`{"room":null}`)
+- `DELETE /api/computers/{id}` — xóa đăng ký máy
+- `GET /api/rooms` — danh sách phòng cùng số máy
+- `POST /api/rooms` — tạo phòng (`{"name":"Phòng Tin học 1"}`)
+- `DELETE /api/rooms/{id}` — xóa phòng và đưa máy trong phòng về trạng thái chưa phân phòng
+- `POST /api/computers/{id}/agent-token` — Admin cấp/đổi token Agent một lần
+- `GET /api/download-requests` — danh sách file cách ly và kết quả quét (đăng nhập)
+- `POST /api/download-requests/{id}/decision` — Admin duyệt hoặc từ chối file
+- `GET /api/applications` — inventory phần mềm đã cài từ các máy đang quản lý
+- `GET, POST /api/application-requests` — xem yêu cầu và gửi yêu cầu cho phép ứng dụng
+- `POST /api/application-requests/{id}/decision` — Admin duyệt/từ chối; duyệt tạo quy tắc allow theo phạm vi
+- `GET, POST /api/application-policies` — xem/tạo quy tắc chính sách
+- `PUT, DELETE /api/application-policies/{id}` — sửa/xóa quy tắc (Admin)
+- `GET /api/device-events` — sự kiện/nhật ký thiết bị (đăng nhập)
+- `POST /api/device-events/{id}/acknowledge` — Admin đánh dấu cảnh báo đã xử lý
+- `/api/agent/*` — heartbeat, inventory ứng dụng, chính sách theo máy, báo file/sự kiện, nhận quyết định; dùng token riêng của máy
+
+Migration đầu tiên tạo tài khoản quản trị mặc định theo thông tin đã cấu hình cho sản phẩm. Tài khoản đăng ký từ màn hình tạo tài khoản luôn có quyền Giáo viên; quyền ghi được kiểm tra tại server, không chỉ ẩn nút trong giao diện.
+
+Đăng nhập lần đầu bằng tài khoản quản trị đã cấp. Người dùng khác chọn **Tạo tài khoản** trên màn hình đăng nhập; tài khoản mới có quyền xem, còn thao tác thêm/xóa/chuyển phòng chỉ dành cho Admin.
+
+Ví dụ:
+
+```powershell
+$securePassword = Read-Host 'Mật khẩu quản trị' -AsSecureString
+$pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
+try {
+  $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+  $session = Invoke-RestMethod http://127.0.0.1:8787/api/auth/login -Method Post -ContentType 'application/json' -Body (@{ username = 'thcskl'; password = $password } | ConvertTo-Json)
+} finally {
+  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+  Remove-Variable password -ErrorAction SilentlyContinue
+}
+$headers = @{ Authorization = "Bearer $($session.token)" }
+$room = Invoke-RestMethod http://127.0.0.1:8787/api/rooms -Method Post -Headers $headers -ContentType 'application/json' -Body '{"name":"Phòng Tin học 1"}'
+Invoke-RestMethod http://127.0.0.1:8787/api/computers -Method Post -Headers $headers -ContentType 'application/json' -Body ('{"hostname":"PC-PM1-01","room":"' + $room.name + '","ip_address":"192.168.1.101"}')
+```
+
+## Cấu trúc
+
+- `crates/core` — kiểu dữ liệu dùng chung
+- `crates/database` — kết nối SQLite và truy vấn
+- `crates/server` — HTTP API
+- `apps/admin-desktop/src-tauri` — vỏ desktop Tauri 2 cho admin panel
+- `migrations` — schema SQLite
+- `frontend` — giao diện React, dashboard và API client
+
+## Giới hạn chính sách Windows
+
+Chế độ audit/warn/block cho các quy tắc tùy chỉnh vẫn phát hiện ứng dụng đã cài và gửi cảnh báo. Danh mục game tích hợp được áp dụng riêng bằng AppLocker; file tải xuống có tên khớp sẽ bị tự từ chối. Rule mặc định là theo tên file, nên file bị đổi tên hoặc game chưa có trong danh mục có thể lọt. Xem [hướng dẫn Windows Agent và máy chủ](deploy/windows/README.md).

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Hệ thống quản lí phòng máy THCSKL",
+  "version": "0.1.0",
+  "identifier": "vn.school.appcontrol",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../../../dist/ui"
+  },
+  "app": {
+    "windows": [{ "title": "Hệ thống quản lí phòng máy THCSKL", "width": 1440, "height": 960, "minWidth": 980, "minHeight": 680 }],
+    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost http://127.0.0.1:8787 https:; img-src 'self' asset: data: blob:; style-src 'self' 'unsafe-inline'" }
+  },
+  "bundle": { "active": true, "targets": ["nsis", "msi"], "icon": ["icons/icon.ico", "icons/icon.png", "icons/128x128.png", "icons/128x128@2x.png"], "category": "Education", "shortDescription": "School application management" }
+}
