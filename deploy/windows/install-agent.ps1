@@ -17,7 +17,15 @@ if (-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.Windows
   throw 'Mở PowerShell bằng Run as administrator rồi chạy lại script.'
 }
 try { $parsed = [Uri]$ApiBase } catch { throw 'Địa chỉ API không hợp lệ.' }
-if ($parsed.Scheme -ne 'https' -and $parsed.Host -notin @('localhost','127.0.0.1','::1')) { throw 'API trên mạng phải dùng HTTPS.' }
+$privateLanApi = $false
+if ($parsed.Scheme -eq 'http') {
+  $address = $null
+  if ([Net.IPAddress]::TryParse($parsed.Host, [ref]$address) -and $address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork) {
+    $octets = $address.GetAddressBytes()
+    $privateLanApi = ($octets[0] -eq 10) -or ($octets[0] -eq 172 -and $octets[1] -ge 16 -and $octets[1] -le 31) -or ($octets[0] -eq 192 -and $octets[1] -eq 168) -or ($octets[0] -eq 127)
+  }
+}
+if ($parsed.Scheme -ne 'https' -and $parsed.Host -notin @('localhost','127.0.0.1','::1') -and -not $privateLanApi) { throw 'API từ xa phải dùng HTTPS; chỉ cho phép HTTP đến IP riêng trong LAN.' }
 if ($AgentToken.Length -lt 32) { throw 'Agent token không hợp lệ.' }
 if ($ScreenToken.Length -lt 32) { throw 'Mã chia sẻ màn hình không hợp lệ.' }
 if (-not (Test-Path -LiteralPath $BinaryPath -PathType Leaf)) { throw "Không tìm thấy agent: $BinaryPath. Chạy cargo build --release -p sac-agent trước." }

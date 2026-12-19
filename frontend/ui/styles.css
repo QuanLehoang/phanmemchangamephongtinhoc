@@ -393,6 +393,9 @@ footer > span:last-child { display: flex; align-items: center; gap: 7px; }
 .room-card > p { margin: 0; color: #8c9ab0; font-size: 11px; }
 .room-card-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; padding-top: 13px; border-top: 1px solid #263246; }
 .room-card-footer > span { display: flex; align-items: center; gap: 7px; color: #a8b5c7; font-size: 10px; }
+.room-code-button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 9px 10px; border: 1px solid #304563; border-radius: 7px; background: #17263a; color: #94baff; font-size: 10px; text-align: left; }
+.room-code-button:hover { border-color: #4d7fc3; background: #1b304b; }
+.room-code-button b { color: #c2d7ff; font-weight: 600; }
 .room-empty { min-height: 260px; display: grid; place-items: center; }
 .unassigned-card { display: flex; min-height: 54px; align-items: center; gap: 12px; margin-top: 15px; padding: 12px 15px; border: 1px solid #29374a; border-radius: 9px; background: #111a27; }
 .unassigned-card > span { display: flex; flex: 1; align-items: center; gap: 9px; color: #acb8c8; font-size: 11px; }
@@ -405,6 +408,18 @@ footer > span:last-child { display: flex; align-items: center; gap: 7px; }
 .modal form > label > span { color: #ff8b91; }
 .form-hint { margin: -5px 0 12px; color: #8897aa; font-size: 10px; }
 .field-error { display: block; margin-top: 5px; color: #ff9ba0; }
+.enrollment-result { display: grid; gap: 10px; }
+.success-callout { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid #315d48; border-radius: 8px; background: #142b21; color: #9ae0b8; font-size: 11px; }
+.enrollment-token { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 9px 10px; border: 1px solid #2c3d54; border-radius: 8px; background: #101a28; }
+.enrollment-token > div { min-width: 0; }
+.enrollment-token span, .enrollment-token code, .enrollment-token small { display: block; }
+.enrollment-token span { margin-bottom: 4px; color: #9caabe; font-size: 10px; font-weight: 650; }
+.enrollment-token code { overflow: hidden; color: #e2ebf8; font-family: Consolas, monospace; font-size: 9px; text-overflow: ellipsis; }
+.enrollment-token small { margin-top: 4px; color: #77879d; font-size: 9px; }
+.room-code-display { display: grid; gap: 9px; padding: 17px; border: 1px solid #365b88; border-radius: 10px; background: linear-gradient(135deg, #172d49, #122238); text-align: center; }
+.room-code-display span { color: #90b9ed; font-size: 9px; font-weight: 700; letter-spacing: 1.4px; }
+.room-code-display code { color: #f0f6ff; font-family: Consolas, monospace; font-size: 29px; font-weight: 700; letter-spacing: 3px; }
+.room-code-display small { color: #9fb5d1; font-size: 10px; }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; overflow: hidden; margin: 3px 0 17px; border: 1px solid #29384c; border-radius: 9px; background: #29384c; }
 .detail-grid > div { min-width: 0; padding: 10px; background: #111a27; }
 .detail-grid span, .detail-grid b { display: block; }
@@ -458,6 +473,8 @@ footer > span:last-child { display: flex; align-items: center; gap: 7px; }
 .server-config input:focus { border-color: #5d99ee; outline: none; }
 .server-config .btn { flex: 0 0 auto; padding: 0 10px; font-size: 10px; }
 .server-config small { display: block; margin-top: 6px; color: #78879b; font-size: 9px; line-height: 1.5; }
+.server-discovery { margin-top: 7px; }
+.server-discovery .text-link { font-size: 10px; }
 .auth-heading { margin: 21px 0 17px; }
 .auth-heading h1 { margin: 0 0 6px; font-size: 23px; letter-spacing: -.45px; }
 .auth-heading p { margin: 0; color: #98a6b9; font-size: 11px; line-height: 1.55; }
@@ -590,6 +607,9 @@ body { color: #202631; background: #f4f5f7; }
 .room-card h2 { margin-top: 13px; color: #202631; }
 .room-card > p, .room-card-footer > span { color: #667085; }
 .room-card-footer { border-color: #e6e9ed; }
+.room-code-button { border-color: #d7e2f0; background: #f7f9fc; color: #315f9d; }
+.room-code-button:hover { border-color: #9eb9d9; background: #edf3fa; }
+.room-code-button b { color: #234f88; }
 .unassigned-card { border-color: #dfe3e8; border-radius: 5px; background: #fff; }
 .unassigned-card > span { color: #475467; }
 .modal-backdrop { background: rgba(20, 29, 42, .4); backdrop-filter: none; }
@@ -598,6 +618,15 @@ body { color: #202631; background: #f4f5f7; }
 .modal h2 { color: #202631; }
 .modal-head p, .modal label { color: #596474; }
 .modal input, .modal select { border-color: #cfd5dd; border-radius: 4px; background: #fff; color: #202631; }
+.success-callout { border-color: #b7ddc5; background: #edf8f0; color: #28633d; }
+.enrollment-token { border-color: #dfe3e8; background: #f7f8fa; }
+.enrollment-token span { color: #596474; }
+.enrollment-token code { color: #344054; }
+.enrollment-token small { color: #667085; }
+.room-code-display { border-color: #c3d6ed; background: #edf3fa; }
+.room-code-display span { color: #315f9d; }
+.room-code-display code { color: #202631; }
+.room-code-display small { color: #667085; }
 .detail-grid { border-color: #e1e5ea; border-radius: 4px; background: #e1e5ea; }
 .detail-grid > div { background: #fff; }
 .detail-grid span { color: #667085; }

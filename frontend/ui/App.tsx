@@ -6,7 +6,7 @@ import {
   LayoutDashboard, ListFilter, Menu, Monitor, MoreHorizontal, Plus, RefreshCw,
   Search, ShieldAlert, ShieldCheck, Trash2, Users, Wifi, WifiOff, X,
 } from 'lucide-react'
-import { api, clearAuth, getAuthToken, getCachedUser, getServerBase, saveAuth, saveServerBase, type ApplicationPolicy, type ApplicationPolicyInput, type ApplicationRequest, type AuthSession, type AuthUser, type Computer as Pc, type Dashboard, type Room, type DownloadRequest as DownloadItem, type DeviceEvent, type DetectedGame, type InstalledApplication, type StudentComputer } from '../api'
+import { api, clearAuth, getAuthToken, getCachedUser, getServerBase, saveAuth, saveServerBase, type ApplicationPolicy, type ApplicationPolicyInput, type ApplicationRequest, type AuthSession, type AuthUser, type Computer as Pc, type Dashboard, type Room, type DownloadRequest as DownloadItem, type DeviceEnrollment, type DeviceEvent, type DetectedGame, type InstalledApplication, type StudentComputer } from '../api'
 import { ApplicationPoliciesView, ApplicationRequestsView, ApplicationsView, DetectedGamesView, SecurityAlertsView, StudentGameAlertsView } from './ApplicationControl'
 import { ScreenSharingView } from './ScreenSharing'
 
@@ -60,7 +60,9 @@ function App() {
   const [currentPage, setCurrentPage] = useState(1)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [showAddComputer, setShowAddComputer] = useState(false)
+  const [showEnrollComputer, setShowEnrollComputer] = useState(false)
   const [showAddRoom, setShowAddRoom] = useState(false)
+  const [roomCodeDialog, setRoomCodeDialog] = useState<{ roomName: string; code: string } | null>(null)
   const [selectedComputer, setSelectedComputer] = useState<Pc | null>(null)
   const [requestPrefill, setRequestPrefill] = useState<InstalledApplication | null>(null)
 
@@ -165,10 +167,25 @@ function App() {
     await loadData(true)
   }
   const addRoom = async (name: string) => {
-    await api.addRoom(name)
+    const room = await api.addRoom(name)
     setShowAddRoom(false)
     setNotice(`Đã tạo phòng ${name}`)
+    if (room.join_code) setRoomCodeDialog({ roomName: room.name, code: room.join_code })
     await loadData(true)
+  }
+  const rotateRoomCode = async (room: Room) => {
+    try {
+      const result = await api.rotateRoomCode(room.id)
+      setRoomCodeDialog({ roomName: room.name, code: result.join_code })
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không thể cấp mã phòng')
+    }
+  }
+  const enrollDevice = async (roomCode: string, hostname: string): Promise<DeviceEnrollment> => {
+    const result = await api.enrollDevice(roomCode, hostname)
+    setNotice(`Đã đăng ký ${result.hostname} vào ${result.room}`)
+    await loadData(true)
+    return result
   }
   const deleteComputer = async (pc: Pc) => {
     if (!window.confirm(`Xóa đăng ký máy “${pc.hostname}” khỏi hệ thống?`)) return
@@ -285,11 +302,11 @@ function App() {
             roomFilter={roomFilter} rooms={rooms} onRoomFilter={setRoomFilter}
             page={safePage} maxPage={maxPage} onPage={setCurrentPage}
             onSort={() => setSortAscending(value => !value)} sortAscending={sortAscending}
-            onAdd={canManage ? () => setShowAddComputer(true) : undefined} onSelect={setSelectedComputer} onDelete={canManage ? deleteComputer : undefined}
+            onAdd={canManage ? () => setShowAddComputer(true) : undefined} onEnroll={canManage ? () => setShowEnrollComputer(true) : undefined} onSelect={setSelectedComputer} onDelete={canManage ? deleteComputer : undefined}
           />}
           {page === 'Phòng máy' && <RoomView
             rooms={rooms} computers={computers} loading={loading} onAdd={canManage ? () => setShowAddRoom(true) : undefined}
-            onOpen={name => { setRoomFilter(name); setPage('Máy tính') }} onDelete={canManage ? deleteRoom : undefined}
+            onOpen={name => { setRoomFilter(name); setPage('Máy tính') }} onDelete={canManage ? deleteRoom : undefined} onRotate={canManage ? rotateRoomCode : undefined}
           />}
           {page === 'Màn hình lớp học' && <ScreenSharingView computers={computers} rooms={rooms} />}
           {page === 'Yêu cầu tải' && <DownloadRequestsView requests={downloadRequests} loading={loading} isAdmin={canManage} onDecision={async (item, decision) => { await api.decideDownload(item.id, decision); setNotice(decision === 'approved' ? `Đã cho phép ${item.file_name}` : `Đã từ chối và yêu cầu xóa ${item.file_name}`); await loadData(true) }} />}
@@ -304,12 +321,15 @@ function App() {
       </main>
       {mobileNavOpen && <button className="scrim" onClick={() => setMobileNavOpen(false)} aria-label="Đóng menu" />}
       {showAddComputer && <AddComputerModal rooms={rooms} onClose={() => setShowAddComputer(false)} onSave={addComputer} />}
+      {showEnrollComputer && <EnrollComputerModal rooms={rooms} onClose={() => setShowEnrollComputer(false)} onEnroll={enrollDevice} />}
       {showAddRoom && <AddRoomModal onClose={() => setShowAddRoom(false)} onSave={addRoom} />}
+      {roomCodeDialog && <RoomCodeModal roomName={roomCodeDialog.roomName} code={roomCodeDialog.code} onClose={() => setRoomCodeDialog(null)} />}
       {selectedComputer && <ComputerDetails
         computer={selectedComputer} rooms={rooms} canManage={canManage} onClose={() => setSelectedComputer(null)}
         onDelete={canManage ? () => void deleteComputer(selectedComputer) : undefined}
         onSave={async room => { const updated = await api.updateComputerRoom(selectedComputer.id, room); setSelectedComputer(updated); await loadData(true); setNotice('Đã cập nhật phòng máy') }}
         onIssueAgent={canManage ? async () => api.issueAgentToken(selectedComputer.id) : undefined}
+        onIssueStudentToken={canManage ? async () => api.issueStudentToken(selectedComputer.id) : undefined}
       />}
       {notice && <div className="toast success"><Check size={17} />{notice}</div>}
     </div>
@@ -318,22 +338,24 @@ function App() {
 
 function AuthScreen({ initialError, onSuccess }: { initialError: string; onSuccess: (session: AuthSession) => void }) {
   const [mode, setMode] = useState<'login' | 'register' | 'student'>('login')
-  const [username, setUsername] = useState('thcskl')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [screenToken, setScreenToken] = useState('')
+  const [studentToken, setStudentToken] = useState('')
   const [serverBase, setServerBase] = useState(getServerBase)
   const [serverOnline, setServerOnline] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [discovering, setDiscovering] = useState(false)
   const [error, setError] = useState(initialError)
 
-  const checkServer = async () => {
+  const checkServer = async (candidate = serverBase) => {
     setError('')
     let parsed: URL
-    try { parsed = new URL(serverBase.trim()) } catch { setServerOnline(false); setError('Nhập địa chỉ máy chủ hợp lệ, ví dụ https://maychu.truong.edu.vn'); return }
+    try { parsed = new URL(candidate.trim()) } catch { setServerOnline(false); setError('Nhập địa chỉ máy chủ hợp lệ, ví dụ https://maychu.truong.edu.vn'); return }
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
-    if (parsed.protocol !== 'https:' && !(local && parsed.protocol === 'http:')) {
-      setServerOnline(false); setError('Máy chủ từ xa phải dùng HTTPS để bảo vệ mật khẩu và phiên đăng nhập.'); return
+    const privateLan = isPrivateIpv4(parsed.hostname)
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && (local || privateLan))) {
+      setServerOnline(false); setError('Máy chủ dùng HTTP phải là máy trong mạng LAN riêng.'); return
     }
     saveServerBase(parsed.origin)
     setServerBase(parsed.origin)
@@ -341,12 +363,24 @@ function AuthScreen({ initialError, onSuccess }: { initialError: string; onSucce
     catch (cause) { setServerOnline(false); setError(cause instanceof Error ? `Không kết nối được API: ${cause.message}` : 'Không kết nối được API.') }
   }
 
+  const discoverServer = async () => {
+    setDiscovering(true)
+    setError('')
+    try {
+      const discovered = await api.discoverCentralServer()
+      await checkServer(discovered)
+    } catch (cause) {
+      setServerOnline(false)
+      setError(cause instanceof Error ? cause.message : 'Không tìm thấy máy chủ trong mạng LAN.')
+    } finally { setDiscovering(false) }
+  }
+
   useEffect(() => {
     const check = () => {
       try {
         const parsed = new URL(getServerBase())
         const local = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
-        if (parsed.protocol !== 'https:' && !(local && parsed.protocol === 'http:')) { setServerOnline(false); return }
+        if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && (local || isPrivateIpv4(parsed.hostname)))) { setServerOnline(false); return }
       } catch { setServerOnline(false); return }
       void api.health().then(value => setServerOnline(value.status === 'ok')).catch(() => setServerOnline(false))
     }
@@ -362,8 +396,8 @@ function AuthScreen({ initialError, onSuccess }: { initialError: string; onSucce
     setBusy(true)
     try {
       if (mode === 'student') {
-        const computer = await api.studentLogin(screenToken.trim())
-        onSuccess({ token: screenToken.trim(), user: { id: computer.id, username: computer.hostname, role: 'student' } })
+        const computer = await api.studentLogin(studentToken.trim())
+        onSuccess({ token: studentToken.trim(), user: { id: computer.id, username: computer.hostname, role: 'student' } })
       } else {
         const session = mode === 'login' ? await api.login(username, password) : await api.register(username, password)
         onSuccess(session)
@@ -377,11 +411,11 @@ function AuthScreen({ initialError, onSuccess }: { initialError: string; onSucce
     <section className="auth-card">
       <div className="auth-brand"><img className="school-auth-logo" src={schoolLogo} alt="Logo Trường THCS Kim Liên" /><div><b>Hệ thống quản lí phòng máy THCSKL</b><span>TRƯỜNG THCS KIM LIÊN</span></div></div>
       <div className={`auth-server ${serverOnline ? 'ready' : ''}`}><i />{serverOnline ? 'Máy chủ sẵn sàng' : 'Đang chờ kết nối máy chủ'}</div>
-      <div className="server-config"><label htmlFor="server-url">Địa chỉ API trung tâm</label><div><input id="server-url" value={serverBase} onChange={event => { setServerBase(event.target.value); setServerOnline(false) }} placeholder="https://maychu.truong.edu.vn" /><button type="button" className="btn secondary" onClick={() => void checkServer()}>Kiểm tra</button></div><small>Dùng HTTPS nếu kết nối máy chủ từ xa. Mặc định chỉ chạy trên máy này.</small></div>
+      <div className="server-config"><label htmlFor="server-url">Địa chỉ API trung tâm</label><div><input id="server-url" value={serverBase} onChange={event => { setServerBase(event.target.value); setServerOnline(false) }} placeholder="https://maychu.truong.edu.vn" /><button type="button" className="btn secondary" onClick={() => void checkServer()}>Kiểm tra</button></div><div className="server-discovery"><button type="button" className="text-link" disabled={discovering} onClick={() => void discoverServer()}>{discovering ? 'Đang tìm máy chủ trong LAN…' : 'Tự tìm máy chủ trong LAN'}</button></div><small>Dùng HTTPS khi kết nối máy chủ từ xa. Máy chủ trong mạng LAN có thể dùng HTTP.</small></div>
       <div className="auth-heading"><h1>{mode === 'login' ? 'Đăng nhập' : mode === 'register' ? 'Tạo tài khoản giáo viên' : 'Máy học sinh'}</h1><p>{mode === 'student' ? 'Nhập mã máy do giáo viên cấp để mở kênh cảnh báo tải game.' : mode === 'login' ? 'Đăng nhập để tiếp tục đến hệ thống quản lý.' : 'Tài khoản mới có quyền Giáo viên, được quản lý các kênh.'}</p></div>
       <div className="auth-tabs"><button className={mode === 'login' ? 'selected' : ''} onClick={() => { setMode('login'); setError('') }}>Đăng nhập</button><button className={mode === 'register' ? 'selected' : ''} onClick={() => { setMode('register'); setError('') }}>Tạo tài khoản</button><button className={mode === 'student' ? 'selected' : ''} onClick={() => { setMode('student'); setError('') }}>Máy học sinh</button></div>
       <form onSubmit={event => void submit(event)}>
-        {mode === 'student' ? <label>Mã máy học sinh<input required minLength={64} maxLength={64} autoComplete="off" value={screenToken} onChange={event => setScreenToken(event.target.value)} placeholder="Dán mã Screen Client do giáo viên cấp" /></label> : <>
+        {mode === 'student' ? <label>Mã máy học sinh<input required minLength={64} maxLength={64} autoComplete="off" value={studentToken} onChange={event => setStudentToken(event.target.value)} placeholder="Dán mã học sinh do giáo viên cấp" /></label> : <>
           <label>Tên đăng nhập<input required minLength={3} maxLength={32} autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} placeholder="Nhập tên đăng nhập" /></label>
           <label>Mật khẩu<input required minLength={mode === 'register' ? 12 : undefined} maxLength={128} type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} value={password} onChange={event => setPassword(event.target.value)} placeholder={mode === 'register' ? 'Ít nhất 12 ký tự' : 'Nhập mật khẩu'} /></label>
         </>}
@@ -393,6 +427,28 @@ function AuthScreen({ initialError, onSuccess }: { initialError: string; onSucce
       <footer className="auth-footer">{mode === 'student' ? 'Mã học sinh chỉ xem cảnh báo game của máy đã cấp mã.' : 'Phiên đăng nhập giáo viên được lưu trên thiết bị này và tự hết hạn sau 12 giờ.'}</footer>
     </section>
   </main>
+}
+
+function isPrivateIpv4(hostname: string) {
+  const parts = hostname.split('.').map(Number)
+  if (parts.length !== 4 || parts.some(value => !Number.isInteger(value) || value < 0 || value > 255)) return false
+  return parts[0] === 10 || parts[0] === 127 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) || (parts[0] === 192 && parts[1] === 168)
+}
+
+async function copyText(value: string) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(value)
+    return
+  }
+  const field = document.createElement('textarea')
+  field.value = value
+  field.setAttribute('readonly', '')
+  field.style.position = 'fixed'
+  field.style.opacity = '0'
+  document.body.appendChild(field)
+  field.select()
+  document.execCommand('copy')
+  field.remove()
 }
 
 function PageHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }) {
@@ -432,16 +488,16 @@ function DashboardView({ dashboard, rooms, computers, loading, onlinePercent, on
   </>
 }
 
-function ComputerView({ computers, total, loading, search, onSearch, statusFilter, onStatusFilter, roomFilter, rooms, onRoomFilter, page, maxPage, onPage, onSort, sortAscending, onAdd, onSelect, onDelete }: {
+function ComputerView({ computers, total, loading, search, onSearch, statusFilter, onStatusFilter, roomFilter, rooms, onRoomFilter, page, maxPage, onPage, onSort, sortAscending, onAdd, onEnroll, onSelect, onDelete }: {
   computers: Pc[]; total: number; loading: boolean; search: string; onSearch: (value: string) => void
   statusFilter: string; onStatusFilter: (value: string) => void; roomFilter: string; rooms: Room[]; onRoomFilter: (value: string) => void
   page: number; maxPage: number; onPage: (page: number) => void; onSort: () => void; sortAscending: boolean
-  onAdd?: () => void; onSelect: (pc: Pc) => void; onDelete?: (pc: Pc) => void
+  onAdd?: () => void; onEnroll?: () => void; onSelect: (pc: Pc) => void; onDelete?: (pc: Pc) => void
 }) {
   const from = total ? (page - 1) * pageSize + 1 : 0
   const to = Math.min(page * pageSize, total)
   return <>
-    <PageHeading eyebrow="QUẢN LÝ · MÁY TRẠM" title="Máy tính" description="Tìm kiếm, phân nhóm và quản lý máy tính đã đăng ký." action={onAdd && <button className="btn primary" onClick={onAdd}><Plus size={16} /> Thêm máy tính</button>} />
+    <PageHeading eyebrow="QUẢN LÝ · MÁY TRẠM" title="Máy tính" description="Tìm kiếm, phân nhóm và quản lý máy tính đã đăng ký." action={<>{onEnroll && <button className="btn secondary" onClick={onEnroll}><Monitor size={16} /> Đăng ký bằng mã phòng</button>}{onAdd && <button className="btn primary" onClick={onAdd}><Plus size={16} /> Thêm máy tính</button>}</>} />
     <section className="panel computers-panel full-table-panel"><div className="table-toolbar">
       <label className="searchbox"><Search size={16} /><input value={search} onChange={event => onSearch(event.target.value)} placeholder="Tìm tên máy, IP, người dùng..." /></label>
       <div className="filter-group"><ListFilter size={16} /><select value={statusFilter} onChange={event => onStatusFilter(event.target.value)} aria-label="Lọc theo trạng thái"><option value="all">Mọi trạng thái</option><option value="online">Đang online</option><option value="offline">Offline</option></select>
@@ -457,7 +513,7 @@ function ComputerView({ computers, total, loading, search, onSearch, statusFilte
   </>
 }
 
-function RoomView({ rooms, computers, loading, onAdd, onOpen, onDelete }: { rooms: Room[]; computers: Pc[]; loading: boolean; onAdd?: () => void; onOpen: (name: string) => void; onDelete?: (room: Room) => void }) {
+function RoomView({ rooms, computers, loading, onAdd, onOpen, onDelete, onRotate }: { rooms: Room[]; computers: Pc[]; loading: boolean; onAdd?: () => void; onOpen: (name: string) => void; onDelete?: (room: Room) => void; onRotate?: (room: Room) => void }) {
   const unassigned = computers.filter(pc => !pc.room).length
   return <>
     <PageHeading eyebrow="QUẢN LÝ · CẤU TRÚC PHÒNG" title="Phòng máy" description="Tạo phòng và xem các máy trạm được phân vào từng phòng." action={onAdd && <button className="btn primary" onClick={onAdd}><Plus size={16} /> Tạo phòng máy</button>} />
@@ -465,6 +521,7 @@ function RoomView({ rooms, computers, loading, onAdd, onOpen, onDelete }: { room
       <div className="room-card-head"><span className="room-icon"><DoorOpen size={20} /></span>{onDelete && <button className="icon-btn danger-hover" onClick={() => onDelete(room)} aria-label={`Xóa phòng ${room.name}`} title="Xóa phòng"><Trash2 size={17} /></button>}</div>
       <h2>{room.name}</h2><p>{room.computer_count} máy tính đã phân phòng</p>
       <div className="room-card-footer"><span><Computer size={15} /> {room.computer_count} máy</span><button className="text-link" onClick={() => onOpen(room.name)}>Xem danh sách <ChevronRight size={15} /></button></div>
+      {onRotate && <button className="room-code-button" onClick={() => onRotate(room)}><span>Mã tham gia</span><b>Cấp hoặc đổi mã</b></button>}
     </article>)}</div> : <div className="panel room-empty"><EmptyState icon={<DoorOpen />} title="Chưa có phòng máy" text="Tạo phòng trước, sau đó phân máy tính vào phòng." action={onAdd && <button className="btn primary" onClick={onAdd}><Plus size={16} /> Tạo phòng đầu tiên</button>} /></div>}
     <div className="unassigned-card"><span><Monitor size={17} /> Máy chưa phân phòng</span><b>{unassigned}</b><button className="text-link" onClick={() => onOpen('__unassigned')}>Xem máy <ChevronRight size={15} /></button></div>
   </>
@@ -566,6 +623,72 @@ function AddComputerModal({ rooms, onClose, onSave }: { rooms: Room[]; onClose: 
   </Modal>
 }
 
+function EnrollComputerModal({ rooms, onClose, onEnroll }: { rooms: Room[]; onClose: () => void; onEnroll: (roomCode: string, hostname: string) => Promise<DeviceEnrollment> }) {
+  const [roomCode, setRoomCode] = useState('')
+  const [hostname, setHostname] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [installing, setInstalling] = useState(false)
+  const [installed, setInstalled] = useState(false)
+  const [error, setError] = useState('')
+  const [enrollment, setEnrollment] = useState<DeviceEnrollment | null>(null)
+
+  useEffect(() => {
+    void api.machineHostname().then(setHostname).catch(() => undefined)
+  }, [])
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      setEnrollment(await onEnroll(roomCode.trim(), hostname.trim()))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không thể đăng ký máy trạm')
+    } finally { setBusy(false) }
+  }
+
+  const installAgent = async () => {
+    if (!enrollment) return
+    setInstalling(true)
+    setError('')
+    try {
+      await api.installStudentAgent(getServerBase(), enrollment.agent_token, enrollment.screen_token)
+      setInstalled(true)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không thể cài Windows Agent')
+    } finally { setInstalling(false) }
+  }
+
+  return <Modal title="Đăng ký máy trạm" description="Nhập mã phòng để gắn máy này vào đúng phòng và tạo bộ mã kết nối." onClose={onClose}>
+    {!enrollment ? <form onSubmit={event => void submit(event)}>
+      <label>Mã phòng <span>*</span><input required inputMode="numeric" pattern="[0-9]{10}" minLength={10} maxLength={10} value={roomCode} onChange={event => setRoomCode(event.target.value.replace(/\D/g, ''))} placeholder="10 chữ số do giáo viên cấp" autoFocus /></label>
+      <label>Tên máy Windows <span>*</span><input required maxLength={128} value={hostname} onChange={event => setHostname(event.target.value)} placeholder="Ví dụ: PC-PM1-01" /></label>
+      {rooms.length > 0 && <p className="form-hint">Mã phòng hiện không được lưu lại trong danh sách. Nếu chưa có mã, mở mục Phòng máy và chọn “Cấp hoặc đổi mã”.</p>}
+      {error && <div className="form-error">{error}</div>}
+      <div className="modal-actions"><button className="btn secondary" type="button" onClick={onClose}>Hủy</button><button className="btn primary" disabled={busy}>{busy ? 'Đang đăng ký…' : 'Đăng ký máy'}</button></div>
+    </form> : <div className="enrollment-result">
+      <div className="success-callout"><Check size={17} /><span><b>{enrollment.hostname}</b> đã vào phòng <b>{enrollment.room}</b>.</span></div>
+      <p className="form-hint">Các mã này chỉ hiển thị trong lần đăng ký này. Hãy cài Agent trên đúng máy Windows rồi lưu mã học sinh cho người dùng máy.</p>
+      <EnrollmentToken label="Mã Agent" value={enrollment.agent_token} hint="Dùng cho dịch vụ quản trị nền." />
+      <EnrollmentToken label="Mã Screen Client" value={enrollment.screen_token} hint="Dùng cho chia sẻ màn hình có xin phép." />
+      <EnrollmentToken label="Mã học sinh" value={enrollment.student_token} hint="Dùng để mở kênh cảnh báo game của máy." />
+      {error && <div className="form-error">{error}</div>}
+      <div className="modal-actions"><button className="btn secondary" type="button" onClick={onClose}>Đóng</button><button className="btn primary" type="button" disabled={installing || installed} onClick={() => void installAgent()}>{installed ? 'Đã cài Agent' : installing ? 'Đang mở trình cài…' : 'Cài Agent trên máy này'}</button></div>
+    </div>}
+  </Modal>
+}
+
+function EnrollmentToken({ label, value, hint }: { label: string; value: string; hint: string }) {
+  return <div className="enrollment-token"><div><span>{label}</span><code>{value}</code><small>{hint}</small></div><button type="button" className="text-link" onClick={() => void copyText(value)}>Sao chép</button></div>
+}
+
+function RoomCodeModal({ roomName, code, onClose }: { roomName: string; code: string; onClose: () => void }) {
+  return <Modal title="Mã tham gia phòng" description={`Dùng mã này để đăng ký máy vào ${roomName}.`} onClose={onClose}>
+    <div className="room-code-display"><span>MÃ PHÒNG</span><code>{code}</code><small>Mã có 10 chữ số và có hiệu lực cho đến khi bạn cấp mã mới.</small></div>
+    <div className="modal-actions"><button className="btn secondary" type="button" onClick={() => void copyText(code)}>Sao chép mã</button><button className="btn primary" type="button" onClick={onClose}>Đóng</button></div>
+  </Modal>
+}
+
 function AddRoomModal({ onClose, onSave }: { onClose: () => void; onSave: (name: string) => Promise<void> }) {
   const [name, setName] = useState('')
   const [saving, setSaving] = useState(false)
@@ -583,12 +706,13 @@ function AddRoomModal({ onClose, onSave }: { onClose: () => void; onSave: (name:
   </Modal>
 }
 
-function ComputerDetails({ computer, rooms, canManage, onClose, onDelete, onSave, onIssueAgent }: { computer: Pc; rooms: Room[]; canManage: boolean; onClose: () => void; onDelete?: () => void; onSave: (room: string | null) => Promise<void>; onIssueAgent?: () => Promise<{token:string;screen_token:string}> }) {
+function ComputerDetails({ computer, rooms, canManage, onClose, onDelete, onSave, onIssueAgent, onIssueStudentToken }: { computer: Pc; rooms: Room[]; canManage: boolean; onClose: () => void; onDelete?: () => void; onSave: (room: string | null) => Promise<void>; onIssueAgent?: () => Promise<{token:string;screen_token:string}>; onIssueStudentToken?: () => Promise<{student_token:string}> }) {
   const [room, setRoom] = useState(computer.room || '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [agentToken, setAgentToken] = useState('')
   const [screenToken, setScreenToken] = useState('')
+  const [studentToken, setStudentToken] = useState('')
   const [issuingToken, setIssuingToken] = useState(false)
   const submit = async (event: React.FormEvent) => {
     event.preventDefault(); setSaving(true); setError('')
@@ -599,7 +723,8 @@ function ComputerDetails({ computer, rooms, canManage, onClose, onDelete, onSave
   return <Modal title={computer.hostname} description="Thông tin máy trạm đã lưu trong hệ thống." onClose={onClose}>
     <div className="detail-grid"><div><span>Trạng thái</span><b>{computer.status === 'online' ? 'Đang online' : 'Offline / chưa đồng bộ'}</b></div><div><span>Địa chỉ IP</span><b>{computer.ip_address || 'Chưa có'}</b></div><div><span>Người dùng Windows</span><b>{computer.windows_user || 'Chưa đồng bộ Agent'}</b></div><div><span>Hệ điều hành</span><b>{computer.operating_system || 'Chưa đồng bộ Agent'}</b></div><div><span>CPU</span><b>{computer.cpu || 'Chưa đồng bộ Agent'}</b></div><div><span>RAM</span><b>{computer.memory_gb ? `${computer.memory_gb} GB` : 'Chưa đồng bộ Agent'}</b></div><div><span>Dung lượng ổ đĩa</span><b>{computer.disk_gb ? `${computer.disk_gb} GB` : 'Chưa đồng bộ Agent'}</b></div><div><span>Đồng bộ gần nhất</span><b>{computer.last_seen ? new Date(computer.last_seen).toLocaleString('vi-VN') : 'Chưa từng đồng bộ'}</b></div></div>
     {canManage ? <form onSubmit={event => void submit(event)} className="room-assignment"><label>Phòng máy<select value={room} onChange={event => setRoom(event.target.value)}><option value="">Chưa phân phòng</option>{rooms.map(item => <option key={item.id} value={item.name}>{item.name}</option>)}</select></label>{error && <div className="form-error">{error}</div>}<div className="modal-actions spread">{onDelete ? <button type="button" className="btn danger" onClick={onDelete}><Trash2 size={15} /> Xóa máy</button> : <span/>}<div><button className="btn secondary" type="button" onClick={onClose}>Đóng</button><button className="btn primary" disabled={saving || room === (computer.room || '')}>{saving ? 'Đang lưu…' : 'Lưu phòng'}</button></div></div>
-      {onIssueAgent && <div className="agent-enrollment"><b>Windows Agent & Screen Client</b><p>Tạo lại sẽ thu hồi cả hai mã cũ. Chỉ mã Screen Client được cấp cho phiên người dùng.</p><button type="button" className="btn secondary" disabled={issuingToken} onClick={async () => { setIssuingToken(true); setError(''); try { const tokens=await onIssueAgent(); setAgentToken(tokens.token); setScreenToken(tokens.screen_token) } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không cấp được mã Agent') } finally { setIssuingToken(false) } }}>{issuingToken ? 'Đang tạo…' : 'Tạo mã cài đặt'}</button>{agentToken && <><div className="agent-token"><code>{agentToken}</code><button type="button" className="text-link" onClick={() => void navigator.clipboard.writeText(agentToken)}>Sao chép</button><small>Mã Agent quản trị, chỉ hiển thị lần này.</small></div><div className="agent-token"><code>{screenToken}</code><button type="button" className="text-link" onClick={() => void navigator.clipboard.writeText(screenToken)}>Sao chép</button><small>Mã Screen Client riêng cho máy trạm.</small></div></>}</div>}
+      {onIssueAgent && <div className="agent-enrollment"><b>Windows Agent & Screen Client</b><p>Tạo lại bộ cài sẽ thu hồi mã Agent và Screen Client cũ. Mã học sinh được cấp riêng và không làm gián đoạn Agent.</p><button type="button" className="btn secondary" disabled={issuingToken} onClick={async () => { setIssuingToken(true); setError(''); try { const tokens=await onIssueAgent(); setAgentToken(tokens.token); setScreenToken(tokens.screen_token) } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không cấp được mã Agent') } finally { setIssuingToken(false) } }}>{issuingToken ? 'Đang tạo…' : 'Tạo mã cài đặt'}</button>{agentToken && <><div className="agent-token"><code>{agentToken}</code><button type="button" className="text-link" onClick={() => void copyText(agentToken)}>Sao chép</button><small>Mã Agent quản trị, chỉ hiển thị lần này.</small></div><div className="agent-token"><code>{screenToken}</code><button type="button" className="text-link" onClick={() => void copyText(screenToken)}>Sao chép</button><small>Mã Screen Client dùng cho chia sẻ màn hình.</small></div></>}</div>}
+      {onIssueStudentToken && <div className="agent-enrollment"><b>Đăng nhập máy học sinh</b><p>Mã chỉ xem cảnh báo game của máy này; cấp lại sẽ vô hiệu mã học sinh cũ, không đổi mã Agent hoặc Screen Client.</p><button type="button" className="btn secondary" disabled={issuingToken} onClick={async () => { setIssuingToken(true); setError(''); try { const result=await onIssueStudentToken(); setStudentToken(result.student_token) } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không cấp được mã học sinh') } finally { setIssuingToken(false) } }}>{issuingToken ? 'Đang tạo…' : studentToken ? 'Cấp lại mã học sinh' : 'Tạo mã học sinh'}</button>{studentToken && <div className="agent-token"><code>{studentToken}</code><button type="button" className="text-link" onClick={() => void copyText(studentToken)}>Sao chép</button><small>Mã học sinh: chỉ mở kênh cảnh báo game của máy này.</small></div>}</div>}
     </form> : <div className="read-only-room">Phòng máy: <b>{computer.room || 'Chưa phân phòng'}</b><button className="btn secondary" onClick={onClose}>Đóng</button></div>}
   </Modal>
 }

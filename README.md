@@ -22,7 +22,7 @@ Terminal 1, từ thư mục gốc:
 cargo run -p sac-server
 ```
 
-API mặc định lắng nghe `127.0.0.1:8787`; SQLite tự khởi tạo tại `data/sac.db` và migration chạy khi server khởi động. Có thể đặt `SAC_LISTEN` và `SAC_DATABASE_URL` để thay đổi cấu hình. Không bind API ra LAN trước khi hoàn tất TLS và xác thực.
+API mặc định lắng nghe `127.0.0.1:8787`; SQLite tự khởi tạo tại `data/sac.db` và migration chạy khi server khởi động. Có thể đặt `SAC_LISTEN` và `SAC_DATABASE_URL` để thay đổi cấu hình. Bản cài Windows dành cho mạng trường có thể lắng nghe trên IP riêng trong LAN, còn kết nối qua Internet cần HTTPS reverse proxy và xác thực.
 
 Terminal 2:
 
@@ -50,6 +50,10 @@ Mở URL Vite hiển thị trong terminal. Màn hình đăng nhập mặc địn
 - `POST /api/rooms` — tạo phòng (`{"name":"Phòng Tin học 1"}`)
 - `DELETE /api/rooms/{id}` — xóa phòng và đưa máy trong phòng về trạng thái chưa phân phòng
 - `POST /api/computers/{id}/agent-token` — Admin cấp/đổi token Agent một lần
+- `POST /api/computers/{id}/student-token` — Admin cấp/đổi mã đăng nhập máy học sinh
+- `POST /api/rooms/{id}/join-code` — Admin cấp lại mã tham gia phòng
+- `POST /api/enroll` — đăng ký máy bằng mã phòng, trả về các mã Agent, Screen Client và học sinh
+- `POST /api/student/login` — kiểm tra mã học sinh cho kênh cảnh báo riêng của máy
 - `GET /api/download-requests` — danh sách file cách ly và kết quả quét (đăng nhập)
 - `POST /api/download-requests/{id}/decision` — Admin duyệt hoặc từ chối file
 - `GET /api/applications` — inventory phần mềm đã cài từ các máy đang quản lý
@@ -60,6 +64,8 @@ Mở URL Vite hiển thị trong terminal. Màn hình đăng nhập mặc địn
 - `GET /api/device-events` — sự kiện/nhật ký thiết bị (đăng nhập)
 - `POST /api/device-events/{id}/acknowledge` — Admin đánh dấu cảnh báo đã xử lý
 - `/api/agent/*` — heartbeat, inventory ứng dụng, chính sách theo máy, báo file/sự kiện, nhận quyết định; dùng token riêng của máy
+
+Máy chủ cài Windows lắng nghe API trên TCP 8787 và trả lời gói khám phá LAN trên UDP 8788. Giao diện desktop chỉ nhận HTTP đến IP riêng trong LAN trường hoặc HTTPS cho máy chủ từ xa.
 
 Migration đầu tiên tạo tài khoản quản trị mặc định theo thông tin đã cấu hình cho sản phẩm. Tài khoản đăng ký từ màn hình tạo tài khoản luôn có quyền Giáo viên; quyền ghi được kiểm tra tại server, không chỉ ẩn nút trong giao diện.
 

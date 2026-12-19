@@ -1,6 +1,7 @@
 use anyhow::Context;
 use sac_core::{Activity, Computer, ComputerInput, ComputerStatus, DashboardSummary, Room, RoomInput};
 use sqlx::{sqlite::{SqliteConnectOptions, SqlitePoolOptions}, Row, SqlitePool};
+use sha2::{Digest, Sha256};
 use std::{str::FromStr, time::Duration};
 
 pub mod auth;
@@ -49,7 +50,7 @@ pub async fn get_computer(pool:&SqlitePool, id:&str)->anyhow::Result<Computer>{
 
 pub async fn list_rooms(pool:&SqlitePool)->anyhow::Result<Vec<Room>>{
     let rows=sqlx::query("SELECT r.id,r.name,count(c.id) AS computer_count FROM rooms r LEFT JOIN computers c ON c.room=r.name COLLATE NOCASE GROUP BY r.id,r.name ORDER BY r.name COLLATE NOCASE").fetch_all(pool).await?;
-    rows.into_iter().map(|r|Ok(Room{id:r.try_get("id")?,name:r.try_get("name")?,computer_count:r.try_get("computer_count")?})).collect()
+    rows.into_iter().map(|r|Ok(Room{id:r.try_get("id")?,name:r.try_get("name")?,computer_count:r.try_get("computer_count")?,join_code:None})).collect()
 }
 
 pub async fn add_room(pool:&SqlitePool,input:RoomInput)->anyhow::Result<Room>{
@@ -57,11 +58,38 @@ pub async fn add_room(pool:&SqlitePool,input:RoomInput)->anyhow::Result<Room>{
     anyhow::ensure!(!name.is_empty()&&name.chars().count()<=80,"Tên phòng phải có từ 1 đến 80 ký tự");
     let id=uuid::Uuid::new_v4().to_string();
     let mut tx=pool.begin().await?;
-    sqlx::query("INSERT INTO rooms (id,name) VALUES (?,?)").bind(&id).bind(&name).execute(&mut *tx).await?;
+    let (join_code,join_hash)=loop {
+        let code=format!("{:010}",uuid::Uuid::new_v4().as_u128()%10_000_000_000u128);
+        let hash=hash_room_code(&code);
+        if sqlx::query_scalar::<_,i64>("SELECT count(*) FROM rooms WHERE join_code_hash=?").bind(&hash).fetch_one(&mut *tx).await?==0 {break (code,hash)}
+    };
+    sqlx::query("INSERT INTO rooms (id,name,join_code_hash) VALUES (?,?,?)").bind(&id).bind(&name).bind(join_hash).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO activity_log (action,subject) VALUES ('room_added',?)").bind(&name).execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok(Room{id,name,computer_count:0})
+    Ok(Room{id,name,computer_count:0,join_code:Some(join_code)})
 }
+
+pub async fn rotate_room_code(pool:&SqlitePool,id:&str)->anyhow::Result<Option<String>>{
+    let mut tx=pool.begin().await?;
+    let exists=sqlx::query_scalar::<_,String>("SELECT name FROM rooms WHERE id=?").bind(id).fetch_optional(&mut *tx).await?;
+    let Some(name)=exists else { tx.rollback().await?; return Ok(None) };
+    let (code,hash)=loop {
+        let code=format!("{:010}",uuid::Uuid::new_v4().as_u128()%10_000_000_000u128);
+        let hash=hash_room_code(&code);
+        if sqlx::query_scalar::<_,i64>("SELECT count(*) FROM rooms WHERE join_code_hash=? AND id<>?").bind(&hash).bind(id).fetch_one(&mut *tx).await?==0 {break (code,hash)}
+    };
+    sqlx::query("UPDATE rooms SET join_code_hash=? WHERE id=?").bind(hash).bind(id).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO activity_log(action,subject) VALUES('room_join_code_rotated',?)").bind(name).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Some(code))
+}
+
+pub async fn room_code_exists(pool:&SqlitePool,code:&str)->anyhow::Result<bool>{
+    if code.len()!=10 || !code.bytes().all(|b|b.is_ascii_digit()){return Ok(false)}
+    Ok(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM rooms WHERE join_code_hash=?").bind(hash_room_code(code)).fetch_one(pool).await?>0)
+}
+
+fn hash_room_code(code:&str)->String{hex::encode(Sha256::digest(code.as_bytes()))}
 
 pub async fn delete_room(pool:&SqlitePool,id:&str)->anyhow::Result<bool>{
     let mut tx=pool.begin().await?;

@@ -34,7 +34,7 @@ fn main() -> Result<()> {
     let config: Config = serde_json::from_slice(&fs::read(&config_path).with_context(|| format!("Không đọc được cấu hình agent: {}", config_path.display()))?)?;
     if config.token.len() < 32 { bail!("Agent token is invalid"); }
     let base = config.api_base.trim_end_matches('/').to_string();
-    if !base.starts_with("https://") && !base.starts_with("http://127.0.0.1") && !base.starts_with("http://localhost") { bail!("API từ xa phải dùng HTTPS"); }
+    if !api_base_allowed(&base) { bail!("API phải dùng HTTPS hoặc máy chủ IPv4 riêng trong mạng LAN trường"); }
     let client = Client::builder().timeout(Duration::from_secs(20)).build()?;
     let quarantine = env::var_os("SAC_QUARANTINE_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData\THCSKL\Quarantine"));
     let manifests = quarantine.join("requests");
@@ -61,6 +61,14 @@ fn main() -> Result<()> {
         }
         thread::sleep(Duration::from_secs(2));
     }
+}
+
+fn api_base_allowed(value:&str)->bool{
+    let Ok(url)=reqwest::Url::parse(value) else{return false};
+    if url.scheme()=="https"{return true}
+    if url.scheme()!="http"{return false}
+    let Some(host)=url.host_str() else{return false};
+    host.eq_ignore_ascii_case("localhost")||host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip|ip.is_private()||ip.is_loopback())
 }
 
 fn api(client: &Client, base: &str, token: &str, path: &str) -> reqwest::blocking::RequestBuilder {

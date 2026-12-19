@@ -45,13 +45,13 @@ pub fn classify_installed_game(name: &str, publisher: Option<&str>) -> Option<(S
         "league of legends", "valorant", "battle.net", "blizzard", "hoyoplay",
         "genshin impact", "honkai", "zenless zone zero", "wuthering waves", "ea app",
         "apex legends", "ubisoft connect", "rockstar games launcher", "pubg",
-        "fall guys", "elden ring", "garena", "vnggames", "crossfire", "tencent games",
-        "game launcher", "gaming services",
+        "fall guys", "elden ring", "garena", "vnggames", "vng games", "crossfire", "tencent games",
+        "game launcher",
     ].iter().any(|term| name.contains(term));
     let known_publisher = [
         "valve", "roblox corporation", "mojang", "riot games", "epic games",
         "blizzard entertainment", "hoyoverse", "mihoyo", "kuro games", "electronic arts",
-        "ubisoft", "rockstar games", "krafton", "garena", "vng", "tencent",
+        "ubisoft", "rockstar games", "krafton", "garena", "vng games", "tencent games",
         "nexon", "bandai namco", "square enix", "capcom", "sega", "konami",
     ].iter().any(|vendor| publisher.contains(vendor));
     (known_term || known_publisher)
@@ -91,11 +91,22 @@ pub struct Room {
     pub id: String,
     pub name: String,
     pub computer_count: i64,
+    #[serde(default)]
+    pub join_code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoomInput {
     pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeviceEnrollmentInput { pub room_code: String, pub hostname: String }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceEnrollment {
+    pub computer_id: String, pub hostname: String, pub room: String,
+    pub agent_token: String, pub screen_token: String, pub student_token: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

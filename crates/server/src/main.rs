@@ -1,5 +1,5 @@
 use axum::{body::{Body, Bytes}, extract::{DefaultBodyLimit, Path, Request, State}, http::{header, HeaderMap, HeaderValue, Method, StatusCode}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{delete, get, post, put}, Extension, Json, Router};
-use sac_core::{AgentApplicationSnapshot, AgentDownloadReport, AgentEventInput, AgentHeartbeat, AgentDecisionAck, ApplicationPolicyInput, ApplicationRequestDecisionInput, ApplicationRequestInput, AuthUser, ComputerInput, ComputerRoomUpdate, Credentials, DownloadDecisionInput, Registration, RoomInput, ScreenControlCommand, ScreenSessionDecision, ScreenSessionInput, UserRole};
+use sac_core::{AgentApplicationSnapshot, AgentDownloadReport, AgentEventInput, AgentHeartbeat, AgentDecisionAck, ApplicationPolicyInput, ApplicationRequestDecisionInput, ApplicationRequestInput, AuthUser, ComputerInput, ComputerRoomUpdate, Credentials, DeviceEnrollmentInput, DownloadDecisionInput, Registration, RoomInput, ScreenControlCommand, ScreenSessionDecision, ScreenSessionInput, UserRole};
 use sqlx::SqlitePool;
 use std::{collections::HashMap, env, net::SocketAddr, sync::{OnceLock, RwLock}};
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
@@ -20,6 +20,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/computers/{id}",get(get_computer).delete(remove_computer))
         .route("/api/computers/{id}/room",put(update_computer_room))
         .route("/api/rooms",get(get_rooms).post(create_room)).route("/api/rooms/{id}",delete(remove_room))
+        .route("/api/rooms/{id}/join-code",post(rotate_room_join_code))
         .route("/api/download-requests",get(list_download_requests))
         .route("/api/download-requests/{id}/decision",post(decide_download_request))
         .route("/api/applications",get(list_applications))
@@ -35,6 +36,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/screens/sessions/{id}/control",post(send_screen_control))
         .route("/api/detected-games",get(list_detected_games))
         .route("/api/computers/{id}/agent-token",post(issue_agent_token))
+        .route("/api/computers/{id}/student-token",post(issue_student_token))
         .route("/api/auth/me",get(current_user)).route("/api/auth/logout",post(logout))
         .route_layer(middleware::from_fn_with_state(pool.clone(),require_auth));
     let agent=Router::new()
@@ -60,13 +62,39 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/health",get(||async {Json(serde_json::json!({"status":"ok","service":"school-app-control"}))}))
         .route("/api/auth/login",post(login)).route("/api/auth/register",post(register))
         .route("/api/student/login",post(student_login))
-        .merge(secured).merge(agent).merge(screen_agent).merge(student).with_state(pool).layer(DefaultBodyLimit::max(800*1024)).layer(cors).layer(TraceLayer::new_for_http());
+        .route("/api/enroll",post(enroll_device))
+        .merge(secured).merge(agent).merge(screen_agent).merge(student).with_state(pool.clone()).layer(DefaultBodyLimit::max(800*1024)).layer(cors).layer(TraceLayer::new_for_http());
     let addr:SocketAddr=env::var("SAC_LISTEN").unwrap_or_else(|_|"127.0.0.1:8787".into()).parse()?;
+    let discovery_pool=pool.clone();
+    let api_port=addr.port();
+    let discovery_enabled=!addr.ip().is_loopback();
+    tokio::spawn(async move { run_lan_discovery(discovery_pool,api_port,discovery_enabled).await });
     let listener=tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(%addr,"School App Control API listening");
     axum::serve(listener,app).with_graceful_shutdown(async{let _=tokio::signal::ctrl_c().await;}).await?;
     Ok(())
 }
+async fn run_lan_discovery(pool:SqlitePool,api_port:u16,enabled:bool){
+    if !enabled{return}
+    let socket=match tokio::net::UdpSocket::bind("0.0.0.0:8788").await{Ok(value)=>value,Err(error)=>{tracing::warn!(%error,"LAN discovery could not bind UDP port 8788");return}};
+    let mut buffer=[0u8;128];
+    loop{
+        let (length,peer)=match socket.recv_from(&mut buffer).await{Ok(value)=>value,Err(error)=>{tracing::warn!(%error,"LAN discovery receive failed");continue}};
+        if !is_private_lan_peer(peer.ip()){continue}
+        let Ok(message)=std::str::from_utf8(&buffer[..length]) else {continue};
+        let Some(suffix)=message.strip_prefix("THCSKL_DISCOVER_V1") else {continue};
+        let room_code=suffix.trim();
+        if !room_code.is_empty() && !sac_database::room_code_exists(&pool,room_code).await.unwrap_or(false){continue}
+        let Ok(route)=std::net::UdpSocket::bind("0.0.0.0:0") else {continue};
+        if route.connect(peer).is_err(){continue}
+        let Ok(local)=route.local_addr() else {continue};
+        let std::net::IpAddr::V4(ip)=local.ip() else {continue};
+        if !ip.is_private()&&!ip.is_loopback(){continue}
+        let response=format!("THCSKL_SERVER_V1|http://{ip}:{api_port}");
+        let _=socket.send_to(response.as_bytes(),peer).await;
+    }
+}
+fn is_private_lan_peer(ip:std::net::IpAddr)->bool{match ip{std::net::IpAddr::V4(v4)=>v4.is_private()||v4.is_loopback(),std::net::IpAddr::V6(v6)=>v6.is_loopback()||v6.is_unique_local()}}
 async fn get_dashboard(State(pool):State<SqlitePool>)->Result<Json<sac_core::DashboardSummary>,ApiError>{Ok(Json(sac_database::dashboard(&pool).await?))}
 async fn get_computers(State(pool):State<SqlitePool>)->Result<Json<Vec<sac_core::Computer>>,ApiError>{Ok(Json(sac_database::list_computers(&pool).await?))}
 async fn get_computer(State(pool):State<SqlitePool>,Path(id):Path<String>)->Result<Json<sac_core::Computer>,ApiError>{match sac_database::get_computer(&pool,&id).await{Ok(pc)=>Ok(Json(pc)),Err(e) if e.to_string()=="computer not found"=>Err(ApiError::NotFound),Err(e)=>Err(ApiError::Database(e))}}
@@ -74,20 +102,22 @@ async fn create_computer(State(pool):State<SqlitePool>,Extension(user):Extension
 async fn remove_computer(State(pool):State<SqlitePool>,Extension(user):Extension<AuthUser>,Path(id):Path<String>)->Result<impl IntoResponse,ApiError>{require_admin(&user)?;if sac_database::delete_computer(&pool,&id).await?{Ok(StatusCode::NO_CONTENT)}else{Err(ApiError::NotFound)}}
 async fn get_rooms(State(pool):State<SqlitePool>)->Result<Json<Vec<sac_core::Room>>,ApiError>{Ok(Json(sac_database::list_rooms(&pool).await?))}
 async fn create_room(State(pool):State<SqlitePool>,Extension(user):Extension<AuthUser>,Json(input):Json<RoomInput>)->Result<(StatusCode,Json<sac_core::Room>),ApiError>{require_admin(&user)?;Ok((StatusCode::CREATED,Json(sac_database::add_room(&pool,input).await?)))}
+async fn rotate_room_join_code(State(pool):State<SqlitePool>,Extension(user):Extension<AuthUser>,Path(id):Path<String>)->Result<Json<serde_json::Value>,ApiError>{require_admin(&user)?;match sac_database::rotate_room_code(&pool,&id).await?{Some(join_code)=>Ok(Json(serde_json::json!({"join_code":join_code}))),None=>Err(ApiError::NotFound)}}
 async fn remove_room(State(pool):State<SqlitePool>,Extension(user):Extension<AuthUser>,Path(id):Path<String>)->Result<impl IntoResponse,ApiError>{require_admin(&user)?;if sac_database::delete_room(&pool,&id).await?{Ok(StatusCode::NO_CONTENT)}else{Err(ApiError::NotFound)}}
 async fn update_computer_room(State(pool):State<SqlitePool>,Extension(user):Extension<AuthUser>,Path(id):Path<String>,Json(input):Json<ComputerRoomUpdate>)->Result<Json<sac_core::Computer>,ApiError>{require_admin(&user)?;match sac_database::update_computer_room(&pool,&id,input.room.as_deref()).await{Ok(pc)=>Ok(Json(pc)),Err(e) if e.to_string()=="computer not found"=>Err(ApiError::NotFound),Err(e)=>Err(ApiError::from(e))}}
 async fn login(State(pool):State<SqlitePool>,Json(input):Json<Credentials>)->Result<Json<sac_core::AuthSession>,ApiError>{sac_database::auth::authenticate(&pool,&input.username,&input.password).await?.map(Json).ok_or(ApiError::Unauthorized)}
 async fn register(State(pool):State<SqlitePool>,Json(input):Json<Registration>)->Result<(StatusCode,Json<sac_core::AuthSession>),ApiError>{Ok((StatusCode::CREATED,Json(sac_database::auth::register(&pool,input).await?)))}
 async fn current_user(Extension(user):Extension<AuthUser>)->Json<AuthUser>{Json(user)}
 #[derive(serde::Deserialize)]
-struct StudentLoginInput { screen_token:String }
+struct StudentLoginInput { student_token:String }
 #[derive(Clone)]
 struct StudentIdentity { computer_id:String, hostname:String }
 async fn student_login(State(pool):State<SqlitePool>,Json(input):Json<StudentLoginInput>)->Result<Json<sac_core::StudentComputer>,ApiError>{
-    if input.screen_token.len()!=64 || !input.screen_token.bytes().all(|b|b.is_ascii_hexdigit()){return Err(ApiError::Unauthorized)}
-    let Some((id,hostname))=sac_database::screen::authenticate_screen_client(&pool,&input.screen_token).await? else{return Err(ApiError::Unauthorized)};
+    if input.student_token.len()!=64 || !input.student_token.bytes().all(|b|b.is_ascii_hexdigit()){return Err(ApiError::Unauthorized)}
+    let Some((id,hostname))=sac_database::screen::authenticate_student_client(&pool,&input.student_token).await? else{return Err(ApiError::Unauthorized)};
     Ok(Json(sac_core::StudentComputer{id,hostname}))
 }
+async fn enroll_device(State(pool):State<SqlitePool>,Json(input):Json<DeviceEnrollmentInput>)->Result<(StatusCode,Json<sac_core::DeviceEnrollment>),ApiError>{Ok((StatusCode::CREATED,Json(sac_database::endpoints::enroll_device(&pool,input).await?)))}
 async fn student_me(Extension(student):Extension<StudentIdentity>)->Json<sac_core::StudentComputer>{Json(sac_core::StudentComputer{id:student.computer_id,hostname:student.hostname})}
 async fn student_game_alerts(State(pool):State<SqlitePool>,Extension(student):Extension<StudentIdentity>)->Result<Json<Vec<sac_core::DeviceEvent>>,ApiError>{Ok(Json(sac_database::endpoints::list_student_game_alerts(&pool,&student.computer_id).await?))}
 #[derive(Clone)]
@@ -124,6 +154,7 @@ async fn agent_screen_frame(State(pool):State<SqlitePool>,Extension(agent):Exten
 }
 async fn agent_screen_commands(State(pool):State<SqlitePool>,Extension(agent):Extension<ScreenClientIdentity>,Path(session_id):Path<String>)->Result<Json<Vec<ScreenCommandEnvelope>>,ApiError>{let rows=sac_database::screen::take_control_commands(&pool,&agent.computer_id,&session_id).await?;Ok(Json(rows.into_iter().map(|(id,command)|ScreenCommandEnvelope{id,command}).collect()))}
 async fn issue_agent_token(State(pool):State<SqlitePool>,Extension(user):Extension<AuthUser>,Path(id):Path<String>)->Result<Json<serde_json::Value>,ApiError>{require_admin(&user)?;let (agent_token,screen_token)=sac_database::endpoints::issue_token(&pool,&id,&user.id).await?;Ok(Json(serde_json::json!({"token":agent_token,"screen_token":screen_token}))) }
+async fn issue_student_token(State(pool):State<SqlitePool>,Extension(user):Extension<AuthUser>,Path(id):Path<String>)->Result<Json<serde_json::Value>,ApiError>{require_admin(&user)?;let token=sac_database::endpoints::issue_student_token(&pool,&id,&user.id).await?;Ok(Json(serde_json::json!({"student_token":token}))) }
 async fn list_download_requests(State(pool):State<SqlitePool>)->Result<Json<Vec<sac_core::DownloadRequest>>,ApiError>{Ok(Json(sac_database::endpoints::list_downloads(&pool).await?))}
 async fn decide_download_request(State(pool):State<SqlitePool>,Extension(user):Extension<AuthUser>,Path(id):Path<String>,Json(input):Json<DownloadDecisionInput>)->Result<StatusCode,ApiError>{require_admin(&user)?;sac_database::endpoints::decide_download(&pool,&id,&input.decision,&user.id).await?;Ok(StatusCode::NO_CONTENT)}
 async fn list_applications(State(pool):State<SqlitePool>)->Result<Json<Vec<sac_core::InstalledApplication>>,ApiError>{Ok(Json(sac_database::endpoints::list_applications(&pool).await?))}
@@ -148,10 +179,10 @@ async fn logout(State(pool):State<SqlitePool>,headers:HeaderMap)->Result<StatusC
 async fn require_auth(State(pool):State<SqlitePool>,mut request:Request,next:Next)->Result<Response,ApiError>{let token=bearer_token(request.headers()).ok_or(ApiError::Unauthorized)?;let user=sac_database::auth::validate_session(&pool,token).await?.ok_or(ApiError::Unauthorized)?;request.extensions_mut().insert(user);Ok(next.run(request).await)}
 async fn require_agent(State(pool):State<SqlitePool>,mut request:Request,next:Next)->Result<Response,ApiError>{let token=bearer_token(request.headers()).ok_or(ApiError::Unauthorized)?;let (computer_id,_)=sac_database::endpoints::authenticate_agent(&pool,token).await?.ok_or(ApiError::Unauthorized)?;request.extensions_mut().insert(AgentIdentity{computer_id});Ok(next.run(request).await)}
 async fn require_screen_client(State(pool):State<SqlitePool>,mut request:Request,next:Next)->Result<Response,ApiError>{let token=bearer_token(request.headers()).ok_or(ApiError::Unauthorized)?;let (computer_id,_)=sac_database::screen::authenticate_screen_client(&pool,token).await?.ok_or(ApiError::Unauthorized)?;request.extensions_mut().insert(ScreenClientIdentity{computer_id});Ok(next.run(request).await)}
-async fn require_student_client(State(pool):State<SqlitePool>,mut request:Request,next:Next)->Result<Response,ApiError>{let token=bearer_token(request.headers()).ok_or(ApiError::Unauthorized)?;let (computer_id,hostname)=sac_database::screen::authenticate_screen_client(&pool,token).await?.ok_or(ApiError::Unauthorized)?;request.extensions_mut().insert(StudentIdentity{computer_id,hostname});Ok(next.run(request).await)}
+async fn require_student_client(State(pool):State<SqlitePool>,mut request:Request,next:Next)->Result<Response,ApiError>{let token=bearer_token(request.headers()).ok_or(ApiError::Unauthorized)?;let (computer_id,hostname)=sac_database::screen::authenticate_student_client(&pool,token).await?.ok_or(ApiError::Unauthorized)?;request.extensions_mut().insert(StudentIdentity{computer_id,hostname});Ok(next.run(request).await)}
 fn bearer_token(headers:&HeaderMap)->Option<&str>{headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")}
 fn require_admin(user:&AuthUser)->Result<(),ApiError>{if matches!(user.role,UserRole::Admin|UserRole::Teacher){Ok(())}else{Err(ApiError::Forbidden)}}
 enum ApiError{Database(anyhow::Error),Validation(String),Conflict(String),NotFound,Unauthorized,Forbidden}
-impl From<anyhow::Error> for ApiError{fn from(e:anyhow::Error)->Self{let message=e.to_string();if message.contains("UNIQUE constraint failed: rooms.name"){Self::Conflict("Tên phòng máy đã tồn tại".into())}else if message.contains("UNIQUE constraint failed: computers.hostname"){Self::Conflict("Tên máy tính đã được đăng ký".into())}else if message.contains("UNIQUE constraint failed: users.username"){Self::Conflict("Tên tài khoản đã được sử dụng".into())}else if message.contains("already been processed")||message.contains("đã được xử lý")||message.contains("được xử lý")||message.contains("hết hạn")||message.contains("computer has an active screen session")||message.starts_with("Máy đang có phiên chia sẻ")||message.contains("computer not found")||message.contains("download request not found")||message.contains("application request not found")||message.contains("application policy not found"){Self::Conflict(message)}else if message.starts_with("hostname must")||message.starts_with("Tên phòng")||message.starts_with("Phòng máy không tồn tại")||message.starts_with("Máy tính không tồn tại")||message.starts_with("Tên tài khoản")||message.starts_with("Mật khẩu tài khoản")||message.starts_with("Tên ứng dụng")||message.starts_with("Lý do yêu cầu")||message.starts_with("Phiên bản")||message.starts_with("Nhà phát hành")||message.starts_with("Tên chính sách")||message.starts_with("SHA-256")||message.starts_with("Mô tả chính sách")||message.starts_with("Phạm vi")||message.starts_with("Cần tên")||message.starts_with("Hành động")||message.starts_with("Chế độ")||message.starts_with("Tọa độ")||message.starts_with("Nút chuột")||message.starts_with("Phím điều khiển")||message.starts_with("Lệnh cuộn")||message.starts_with("Quyết định")||message.starts_with("invalid ")||message.starts_with("only ")||message.starts_with("decision ")||message.starts_with("Chỉ được")||message.starts_with("Tệp này thuộc")||message.starts_with("Ứng dụng này thuộc")||message.starts_with("Quy tắc game mặc định")||message.starts_with("agent hostname")||message.starts_with("application snapshot"){Self::Validation(message)}else{Self::Database(e)}}}
+impl From<anyhow::Error> for ApiError{fn from(e:anyhow::Error)->Self{let message=e.to_string();if message.contains("UNIQUE constraint failed: rooms.name"){Self::Conflict("Tên phòng máy đã tồn tại".into())}else if message.contains("UNIQUE constraint failed: computers.hostname"){Self::Conflict("Tên máy tính đã được đăng ký".into())}else if message.contains("UNIQUE constraint failed: users.username"){Self::Conflict("Tên tài khoản đã được sử dụng".into())}else if message.contains("already been processed")||message.contains("đã được xử lý")||message.contains("được xử lý")||message.contains("hết hạn")||message.contains("computer has an active screen session")||message.starts_with("Máy đang có phiên chia sẻ")||message.contains("computer not found")||message.contains("download request not found")||message.contains("application request not found")||message.contains("application policy not found"){Self::Conflict(message)}else if message.starts_with("hostname must")||message.starts_with("Tên phòng")||message.starts_with("Mã phòng")||message.starts_with("Tên máy")||message.starts_with("Phòng máy không tồn tại")||message.starts_with("Máy tính không tồn tại")||message.starts_with("Tên tài khoản")||message.starts_with("Mật khẩu tài khoản")||message.starts_with("Tên ứng dụng")||message.starts_with("Lý do yêu cầu")||message.starts_with("Phiên bản")||message.starts_with("Nhà phát hành")||message.starts_with("Tên chính sách")||message.starts_with("SHA-256")||message.starts_with("Mô tả chính sách")||message.starts_with("Phạm vi")||message.starts_with("Cần tên")||message.starts_with("Hành động")||message.starts_with("Chế độ")||message.starts_with("Tọa độ")||message.starts_with("Nút chuột")||message.starts_with("Phím điều khiển")||message.starts_with("Lệnh cuộn")||message.starts_with("Quyết định")||message.starts_with("invalid ")||message.starts_with("only ")||message.starts_with("decision ")||message.starts_with("Chỉ được")||message.starts_with("Tệp này thuộc")||message.starts_with("Ứng dụng này thuộc")||message.starts_with("Quy tắc game mặc định")||message.starts_with("agent hostname")||message.starts_with("application snapshot"){Self::Validation(message)}else{Self::Database(e)}}}
 impl IntoResponse for ApiError{fn into_response(self)->axum::response::Response{match self{Self::NotFound=>(StatusCode::NOT_FOUND,Json(serde_json::json!({"error":"Không tìm thấy dữ liệu"}))).into_response(),Self::Unauthorized=>(StatusCode::UNAUTHORIZED,Json(serde_json::json!({"error":"Tên đăng nhập hoặc mật khẩu không đúng, hoặc phiên đã hết hạn"}))).into_response(),Self::Forbidden=>(StatusCode::FORBIDDEN,Json(serde_json::json!({"error":"Tài khoản giáo viên không có quyền thực hiện thao tác này"}))).into_response(),Self::Conflict(message)=>(StatusCode::CONFLICT,Json(serde_json::json!({"error":message}))).into_response(),Self::Validation(message)=>(StatusCode::BAD_REQUEST,Json(serde_json::json!({"error":message}))).into_response(),Self::Database(e)=>{tracing::error!(error=%e,"request failed");(StatusCode::INTERNAL_SERVER_ERROR,Json(serde_json::json!({"error":"Lỗi máy chủ. Xem nhật ký server để biết thêm chi tiết."}))).into_response()}}}}
 

@@ -11,7 +11,8 @@
   },
   "app": {
     "windows": [{ "title": "Hệ thống quản lí phòng máy THCSKL", "width": 1440, "height": 960, "minWidth": 980, "minHeight": 680 }],
-    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost http://127.0.0.1:8787 https:; img-src 'self' asset: data: blob:; style-src 'self' 'unsafe-inline'" }
+    "withGlobalTauri": true,
+    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost http: https:; img-src 'self' asset: data: blob:; style-src 'self' 'unsafe-inline'" }
   },
   "bundle": { "active": true, "targets": ["nsis", "msi"], "icon": ["icons/icon.ico", "icons/icon.png", "icons/128x128.png", "icons/128x128@2x.png"], "category": "Education", "shortDescription": "School application management" }
 }

@@ -11,6 +11,13 @@ pub async fn authenticate_screen_client(pool:&SqlitePool,token:&str)->anyhow::Re
     row.map(|r|Ok((r.try_get("id")?,r.try_get("hostname")?))).transpose()
 }
 
+pub async fn authenticate_student_client(pool:&SqlitePool,token:&str)->anyhow::Result<Option<(String,String)>>{
+    let hash=format!("{:x}",Sha256::digest(token.as_bytes()));
+    let row=sqlx::query("SELECT c.id,c.hostname FROM student_device_tokens t JOIN computers c ON c.id=t.computer_id WHERE t.token_hash=?")
+        .bind(hash).fetch_optional(pool).await?;
+    row.map(|r|Ok((r.try_get("id")?,r.try_get("hostname")?))).transpose()
+}
+
 pub async fn create_session(pool: &SqlitePool, computer_id: &str, teacher_id: &str, mode: &str) -> anyhow::Result<ScreenSession> {
     anyhow::ensure!(matches!(mode, "view" | "control"), "Chế độ chia sẻ không hợp lệ");
     let id = uuid::Uuid::new_v4().to_string();

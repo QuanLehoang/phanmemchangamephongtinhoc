@@ -22,11 +22,11 @@ powershell -ExecutionPolicy Bypass -File .\deploy\windows\install-server.ps1
 
 Script đăng ký Scheduled Task chạy dưới tài khoản SYSTEM khi Windows khởi động, đồng thời thử khởi động lại nếu API thoát. Database được tạo tại `%ProgramData%\THCSKL\SchoolAppControl\data\sac.db` và vẫn còn sau khi máy tắt. Script chỉ thay file chương trình khi chạy lại; database hiện có không bị xóa.
 
-## 3. HTTPS cho máy người dùng
+## 3. Kết nối trong LAN của trường
 
-API chỉ nghe trên `127.0.0.1:8787`; cổng API **không được mở trực tiếp ra LAN/Internet**. Cần cấu hình HTTPS reverse proxy trên chính máy chủ, với chứng chỉ hợp lệ và tên máy chủ mà các máy người dùng phân giải được. Chỉ mở cổng HTTPS (thường là 443) qua tường lửa.
+Script cài máy chủ đặt API ở `0.0.0.0:8787`, mở TCP 8787 và UDP 8788 trong Windows Firewall ở profile Domain hoặc Private, rồi bật khám phá máy chủ trong LAN. Chỉ dùng các cổng này trong mạng riêng của trường. Khi kết nối qua Internet hoặc mạng không tin cậy, cần đặt HTTPS reverse proxy với chứng chỉ hợp lệ và chỉ mở cổng HTTPS.
 
-Sau đó mở ứng dụng desktop trên từng máy, nhập URL HTTPS của máy chủ, bấm **Kiểm tra**, rồi đăng nhập. `localhost` trên máy người dùng là máy của họ, không phải máy chủ trường.
+Mở `THCSKL.exe` trên từng máy người dùng, chọn **Tự tìm máy chủ trong LAN**, bấm **Kiểm tra**, rồi đăng nhập. Bạn cũng có thể nhập trực tiếp địa chỉ `http://192.168.x.x:8787` của máy chủ. `localhost` trên máy người dùng là máy của họ, không phải máy chủ trường.
 
 ## 4. Cài Windows Agent trên máy trạm
 
@@ -44,7 +44,7 @@ AppLocker từ chối trước khi chạy các EXE/MSI có tên trong danh mục
 
 Giáo viên chỉ có thể cho phép file sau khi Defender báo sạch. Nếu Defender thiếu hoặc báo lỗi, chỉ có thể từ chối. Agent nhận quyết định để trả file về đường dẫn ban đầu hoặc xóa khỏi vùng cách ly. Xóa bằng thao tác hệ điều hành không đảm bảo xóa an toàn chống phục hồi pháp chứng.
 
-HTTPS reverse proxy/chứng chỉ DNS chưa được tự cài bởi script này; cần cấu hình cho mạng và tên miền thực tế của trường trước khi người dùng ở máy khác kết nối. Không dùng HTTP hoặc mở cổng 8787 ra mạng.
+HTTPS reverse proxy/chứng chỉ DNS chưa được tự cài bởi script này. Hãy cấu hình chúng trước khi cho phép truy cập từ Internet hoặc mạng không tin cậy.
 
 ## 5. Giới hạn hoạt động
 

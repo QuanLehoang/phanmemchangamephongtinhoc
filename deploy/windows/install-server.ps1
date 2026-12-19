@@ -32,10 +32,21 @@ New-Item -ItemType Directory -Force -Path $InstallRoot, "$DataRoot\data" | Out-N
 & icacls.exe $DataRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 Copy-Item -LiteralPath $BinaryPath -Destination (Join-Path $InstallRoot 'sac-server.exe') -Force
 
+if (-not (Get-NetFirewallRule -DisplayName 'THCSKL School App Control API LAN' -ErrorAction SilentlyContinue)) {
+  New-NetFirewallRule -DisplayName 'THCSKL School App Control API LAN' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8787 -Profile Domain,Private | Out-Null
+} else {
+  Set-NetFirewallRule -DisplayName 'THCSKL School App Control API LAN' -Profile Domain,Private -Enabled True | Out-Null
+}
+if (-not (Get-NetFirewallRule -DisplayName 'THCSKL School App Control Discovery LAN' -ErrorAction SilentlyContinue)) {
+  New-NetFirewallRule -DisplayName 'THCSKL School App Control Discovery LAN' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 8788 -Profile Domain,Private | Out-Null
+} else {
+  Set-NetFirewallRule -DisplayName 'THCSKL School App Control Discovery LAN' -Profile Domain,Private -Enabled True | Out-Null
+}
+
 $runnerPath = Join-Path $DataRoot 'run-server.ps1'
 $runner = @"
 `$ErrorActionPreference = 'Stop'
-`$env:SAC_LISTEN = '127.0.0.1:8787'
+`$env:SAC_LISTEN = '0.0.0.0:8787'
 `$env:SAC_DATABASE_URL = 'sqlite://$($DataRoot.Replace('\','/'))/data/sac.db'
 `$env:RUST_LOG = 'sac_server=info,tower_http=info'
 Set-Location -LiteralPath '$InstallRoot'
@@ -53,5 +64,5 @@ Start-ScheduledTask -TaskName $TaskName
 
 Write-Host "API đã được cài để tự khởi động cùng Windows."
 Write-Host "Database: $DataRoot\data\sac.db"
-Write-Host 'API chỉ nghe trên 127.0.0.1:8787; chưa mở trực tiếp ra mạng.'
-Write-Host 'Cần cấu hình HTTPS reverse proxy trên máy này trước khi các máy khác kết nối.'
+Write-Host 'API đang nghe trong mạng riêng ở cổng TCP 8787; khám phá máy chủ dùng UDP 8788.'
+Write-Host 'Chỉ dùng trên mạng LAN của trường, không mở hai cổng này ra Internet.'

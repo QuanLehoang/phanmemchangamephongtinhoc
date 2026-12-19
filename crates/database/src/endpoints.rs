@@ -3,7 +3,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use sac_core::{
     AgentApplicationPolicy, AgentDecision, AgentDownloadReport, AgentEventInput, AgentHeartbeat,
     AgentInstalledApplication, ApplicationPolicy, ApplicationPolicyInput, ApplicationRequest,
-    ApplicationRequestInput, DetectedGame, DeviceEvent, DownloadRequest, InstalledApplication, StudentComputer, UserRole,
+    ApplicationRequestInput, DetectedGame, DeviceEnrollment, DeviceEnrollmentInput, DeviceEvent, DownloadRequest, InstalledApplication, UserRole,
 };
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqlitePool};
@@ -24,6 +24,51 @@ pub async fn issue_token(pool: &SqlitePool, computer_id: &str, actor_id: &str) -
         .bind(actor_id).bind(computer_id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok((token,screen_token))
+}
+
+pub async fn issue_student_token(pool:&SqlitePool,computer_id:&str,actor_id:&str)->anyhow::Result<String>{
+    let hostname=sqlx::query_scalar::<_,String>("SELECT hostname FROM computers WHERE id=?").bind(computer_id).fetch_optional(pool).await?.context("computer not found")?;
+    let token=uuid::Uuid::new_v4().simple().to_string()+&uuid::Uuid::new_v4().simple().to_string();
+    sqlx::query("INSERT INTO student_device_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=datetime('now')")
+        .bind(computer_id).bind(token_hash(&token)).execute(pool).await?;
+    sqlx::query("INSERT INTO activity_log(actor,action,subject) VALUES((SELECT username FROM users WHERE id=?),'student_token_issued',?)")
+        .bind(actor_id).bind(hostname).execute(pool).await?;
+    Ok(token)
+}
+
+pub async fn enroll_device(pool:&SqlitePool,input:DeviceEnrollmentInput)->anyhow::Result<DeviceEnrollment>{
+    let code=input.room_code.trim();
+    anyhow::ensure!(code.len()==10&&code.bytes().all(|b|b.is_ascii_digit()),"Mã phòng phải gồm 10 chữ số");
+    let hostname=input.hostname.trim().to_owned();
+    anyhow::ensure!(!hostname.is_empty()&&hostname.chars().count()<=128,"Tên máy phải dài từ 1 đến 128 ký tự");
+    let code_hash=token_hash(code);
+    let mut tx=pool.begin().await?;
+    let room=sqlx::query("SELECT name FROM rooms WHERE join_code_hash=?").bind(code_hash).fetch_optional(&mut *tx).await?.context("Mã phòng không hợp lệ hoặc đã được đổi")?;
+    let room_name:String=room.try_get("name")?;
+    let existing=sqlx::query("SELECT id,room FROM computers WHERE hostname=? COLLATE NOCASE").bind(&hostname).fetch_optional(&mut *tx).await?;
+    let computer_id=if let Some(row)=existing {
+        let current_room:Option<String>=row.try_get("room")?;
+        anyhow::ensure!(current_room.as_deref().is_none_or(|value|value.eq_ignore_ascii_case(&room_name)),"Tên máy này đã được đăng ký trong phòng khác");
+        let id:String=row.try_get("id")?;
+        sqlx::query("UPDATE computers SET room=?,status='offline' WHERE id=?").bind(&room_name).bind(&id).execute(&mut *tx).await?;
+        id
+    } else {
+        let id=uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO computers(id,hostname,room,status,policy_status) VALUES(?,?,?,'offline','not_assigned')").bind(&id).bind(&hostname).bind(&room_name).execute(&mut *tx).await?;
+        id
+    };
+    let agent_token=uuid::Uuid::new_v4().simple().to_string()+&uuid::Uuid::new_v4().simple().to_string();
+    let screen_token=uuid::Uuid::new_v4().simple().to_string()+&uuid::Uuid::new_v4().simple().to_string();
+    let student_token=uuid::Uuid::new_v4().simple().to_string()+&uuid::Uuid::new_v4().simple().to_string();
+    sqlx::query("INSERT INTO agent_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=datetime('now')")
+        .bind(&computer_id).bind(token_hash(&agent_token)).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO screen_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=datetime('now')")
+        .bind(&computer_id).bind(token_hash(&screen_token)).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO student_device_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=datetime('now')")
+        .bind(&computer_id).bind(token_hash(&student_token)).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO activity_log(action,subject) VALUES('device_enrolled',?)").bind(&hostname).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(DeviceEnrollment{computer_id,hostname,room:room_name,agent_token,screen_token,student_token})
 }
 
 pub async fn authenticate_agent(pool: &SqlitePool, token: &str) -> anyhow::Result<Option<(String, String)>> {
@@ -257,7 +302,7 @@ pub async fn list_detected_games(pool: &SqlitePool) -> anyhow::Result<Vec<Detect
         let Some((game_id,game_name)) = sac_core::classify_installed_game(&name,publisher.as_deref()) else { continue };
         games.push(DetectedGame {
             computer_id:row.try_get("computer_id")?, hostname:row.try_get("hostname")?, room:row.try_get("room")?,
-            game_id, game_name, installed_name:name, version:optional_text(row.try_get("version")?), publisher:optional_text(publisher),
+            game_id, game_name, installed_name:name, version:optional_text(row.try_get("version")?), publisher:publisher.filter(|value|!value.trim().is_empty()),
             first_seen:parse_date(row.try_get("first_seen")?).unwrap_or_else(Utc::now),
             last_seen:parse_date(row.try_get("last_seen")?).unwrap_or_else(Utc::now),
         });
@@ -288,10 +333,9 @@ pub async fn sync_applications(pool: &SqlitePool, computer_id: &str, apps: Vec<A
             .bind(uuid::Uuid::new_v4().to_string()).bind(computer_id).bind(name).bind(version).bind(publisher).bind(&now).bind(&now).execute(&mut *tx).await?;
         if let Some((game_id,game_name))=sac_core::classify_installed_game(name,Some(publisher)) {
             let app_hash=format!("{:x}",Sha256::digest(name.to_ascii_lowercase().as_bytes()));
-            let details=serde_json::json!({"installed_name":name,"version":version,"publisher":publisher,"catalog_id":game_id}).to_string();
+            let details=serde_json::json!({"installed_name":name,"version":version,"publisher":publisher,"catalog_id":&game_id,"category":&game_name}).to_string();
             sqlx::query("INSERT OR IGNORE INTO device_events(computer_id,event_type,severity,summary,details,dedupe_key) VALUES(?,'installed_game_detected','warning',?,?,?)")
                 .bind(computer_id).bind(format!("Phát hiện game/launcher đã cài: {name}" )).bind(details).bind(format!("installed-game:{game_id}:{app_hash}")).execute(&mut *tx).await?;
-            let _=game_name;
         }
     }
     let policies=sqlx::query("SELECT p.app_name,p.app_version,p.publisher,p.effect,p.mode,p.scope_type,p.scope_value FROM application_policies p JOIN computers c ON c.id=? WHERE p.enabled=1 AND ((p.scope_type='school') OR (p.scope_type='computer' AND p.scope_value=c.id) OR (p.scope_type='room' AND p.scope_value=c.room))")

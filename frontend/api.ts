@@ -20,7 +20,7 @@ export type Activity = {
   created_at: string
 }
 
-export type Room = { id: string; name: string; computer_count: number }
+export type Room = { id: string; name: string; computer_count: number; join_code?: string | null }
 export type ScreenSession = { id: string; computer_id: string; hostname: string; room: string | null; teacher: string; mode: 'view' | 'control'; status: 'pending' | 'active'; created_at: string; expires_at: string }
 export type ScreenControlCommand = { kind: 'move' | 'click' | 'key' | 'scroll'; x?: number; y?: number; button?: 'left' | 'right'; key?: string; delta?: number }
 export type DownloadRequest = {
@@ -31,6 +31,7 @@ export type DownloadRequest = {
 export type InstalledApplication = { computer_id: string; hostname: string; room: string | null; name: string; version: string | null; publisher: string | null; installed: boolean; first_seen: string; last_seen: string }
 export type DetectedGame = { computer_id: string; hostname: string; room: string | null; game_id: string; game_name: string; installed_name: string; version: string | null; publisher: string | null; first_seen: string; last_seen: string }
 export type StudentComputer = { id: string; hostname: string }
+export type DeviceEnrollment = { computer_id: string; hostname: string; room: string; agent_token: string; screen_token: string; student_token: string }
 export type ApplicationRequest = {
   id: string; name: string; version: string | null; publisher: string | null; reason: string
   scope_type: 'school' | 'room' | 'computer'; scope_value: string | null; status: 'pending' | 'approved' | 'rejected'
@@ -60,12 +61,18 @@ export type Dashboard = {
   recent_activity: Activity[]
 }
 
+declare global {
+  interface Window {
+    __TAURI__?: { core?: { invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown> } }
+  }
+}
+
 const tokenKey = 'sac.session.token'
 const userKey = 'sac.session.user'
 const serverKey = 'sac.server.base'
 
 export function getServerBase() {
-  return (localStorage.getItem(serverKey) || import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8787').replace(/\/$/, '')
+  return (localStorage.getItem(serverKey) || import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 }
 export function saveServerBase(value: string) {
   localStorage.setItem(serverKey, value.trim().replace(/\/$/, ''))
@@ -87,7 +94,9 @@ export function clearAuth() {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getAuthToken()
-  const response = await fetch(`${getServerBase()}/api${path}`, {
+  const base=getServerBase()
+  if(!base) throw new Error('Chưa tìm thấy máy chủ trung tâm trong mạng LAN.')
+  const response = await fetch(`${base}/api${path}`, {
     ...init,
     headers: {
       'content-type': 'application/json',
@@ -110,11 +119,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  discoverCentralServer: (roomCode?: string) => desktopInvoke<string>('discover_central_server', { roomCode: roomCode || null }),
+  machineHostname: () => desktopInvoke<string>('machine_hostname'),
+  installStudentAgent: (apiBase: string, agentToken: string, screenToken: string) => desktopInvoke<void>('install_student_agent', { apiBase, agentToken, screenToken }),
   health: () => request<{ status: string; service: string }>('/health'),
   login: (username: string, password: string) => request<AuthSession>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
   register: (username: string, password: string) => request<AuthSession>('/auth/register', { method: 'POST', body: JSON.stringify({ username, password }) }),
   me: () => request<AuthUser>('/auth/me'),
-  studentLogin: (screen_token: string) => request<StudentComputer>('/student/login', { method: 'POST', body: JSON.stringify({ screen_token }) }),
+  studentLogin: (student_token: string) => request<StudentComputer>('/student/login', { method: 'POST', body: JSON.stringify({ student_token }) }),
   studentMe: () => request<StudentComputer>('/student/me'),
   studentGameAlerts: () => request<DeviceEvent[]>('/student/game-alerts'),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
@@ -136,6 +148,7 @@ export const api = {
   deviceEvents: () => request<DeviceEvent[]>('/device-events'),
   acknowledgeDeviceEvent: (id: number) => request<void>(`/device-events/${id}/acknowledge`, { method: 'POST' }),
   issueAgentToken: (computerId: string) => request<{ token: string; screen_token: string }>(`/computers/${computerId}/agent-token`, { method: 'POST' }),
+  issueStudentToken: (computerId: string) => request<{ student_token: string }>(`/computers/${computerId}/student-token`, { method: 'POST' }),
   screenSessions: () => request<ScreenSession[]>('/screens/sessions'),
   createScreenSession: (computer_id: string, mode: 'view' | 'control') => request<ScreenSession>('/screens/sessions', { method: 'POST', body: JSON.stringify({ computer_id, mode }) }),
   endScreenSession: (id: string) => request<void>(`/screens/sessions/${id}`, { method: 'DELETE' }),
@@ -146,6 +159,7 @@ export const api = {
   },
   sendScreenControl: (sessionId: string, command: ScreenControlCommand) => request<{ id: string }>(`/screens/sessions/${sessionId}/control`, { method: 'POST', body: JSON.stringify(command) }),
   addRoom: (name: string) => request<Room>('/rooms', { method: 'POST', body: JSON.stringify({ name }) }),
+  rotateRoomCode: (id: string) => request<{ join_code: string }>(`/rooms/${id}/join-code`, { method: 'POST' }),
   deleteRoom: (id: string) => request<void>(`/rooms/${id}`, { method: 'DELETE' }),
   updateComputerRoom: (id: string, room: string | null) =>
     request<Computer>(`/computers/${id}/room`, { method: 'PUT', body: JSON.stringify({ room }) }),
@@ -154,6 +168,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  enrollDevice: (room_code: string, hostname: string) => request<DeviceEnrollment>('/enroll', { method: 'POST', body: JSON.stringify({ room_code, hostname }) }),
   deleteComputer: (id: string) =>
     request<void>(`/computers/${id}`, { method: 'DELETE' }),
+}
+
+async function desktopInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const invoke=window.__TAURI__?.core?.invoke
+  if(!invoke) throw new Error('Chức năng này cần chạy trong THCSKL.exe trên Windows.')
+  return await invoke(command,args) as T
 }
