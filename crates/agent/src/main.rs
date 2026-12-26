@@ -210,7 +210,24 @@ fn collect_machine_info() -> Result<MachineInfo> {
 }
 
 fn sync_installed_apps(client: &Client, base: &str, token: &str, inventory_path: &Path) -> Result<()> {
-    let script = "$paths=@('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKU:\\*\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'); $registry=@($paths | ForEach-Object { Get-ItemProperty $_ -ErrorAction SilentlyContinue } | Where-Object DisplayName | ForEach-Object { [pscustomobject]@{name=$_.DisplayName; version=$_.DisplayVersion; publisher=$_.Publisher} }); $packages=@(Get-AppxPackage -AllUsers -ErrorAction SilentlyContinue | Where-Object Name | ForEach-Object { [pscustomobject]@{name=$_.Name; version=$_.Version.ToString(); publisher=$_.Publisher} }); $apps=@($registry + $packages | Sort-Object name,version,publisher -Unique); [pscustomobject]@{apps=$apps} | ConvertTo-Json -Compress";
+    let script = r#"
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$paths = @(
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'Registry::HKEY_USERS\*\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'Registry::HKEY_USERS\*\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+$registry = @($paths | ForEach-Object { Get-ItemProperty -Path $_ -ErrorAction SilentlyContinue } |
+    Where-Object DisplayName | ForEach-Object {
+        [pscustomobject]@{name=[string]$_.DisplayName; version=[string]$_.DisplayVersion; publisher=[string]$_.Publisher}
+    })
+$packages = @(Get-AppxPackage -AllUsers -ErrorAction SilentlyContinue | Where-Object Name | ForEach-Object {
+    [pscustomobject]@{name=$_.Name; version=$_.Version.ToString(); publisher=$_.Publisher}
+})
+$apps = @($registry + $packages | Sort-Object name,version,publisher -Unique)
+[pscustomobject]@{apps=$apps} | ConvertTo-Json -Compress
+"#;
     let output = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command", script]).output()?;
     if !output.status.success() { bail!("installed-app inventory query failed"); }
     let mut current: Vec<InstalledApp> = serde_json::from_slice::<InstalledApps>(&output.stdout)?.apps;

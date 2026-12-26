@@ -10,6 +10,7 @@ export type Computer = {
   room: string | null
   status: 'online' | 'offline'
   last_seen: string | null
+  last_inventory_at: string | null
   policy_status: string
 }
 
@@ -31,7 +32,7 @@ export type DownloadRequest = {
 export type InstalledApplication = { computer_id: string; hostname: string; room: string | null; name: string; version: string | null; publisher: string | null; installed: boolean; first_seen: string; last_seen: string }
 export type DetectedGame = { computer_id: string; hostname: string; room: string | null; game_id: string; game_name: string; installed_name: string; version: string | null; publisher: string | null; first_seen: string; last_seen: string }
 export type StudentComputer = { id: string; hostname: string }
-export type DeviceEnrollment = { computer_id: string; hostname: string; room: string; agent_token: string; screen_token: string; student_token: string }
+export type DeviceEnrollment = { computer_id: string; hostname: string; room: string; device_code: string }
 export type ApplicationRequest = {
   id: string; name: string; version: string | null; publisher: string | null; reason: string
   scope_type: 'school' | 'room' | 'computer'; scope_value: string | null; status: 'pending' | 'approved' | 'rejected'
@@ -75,21 +76,27 @@ export function getServerBase() {
   return (localStorage.getItem(serverKey) || import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
 }
 export function saveServerBase(value: string) {
-  localStorage.setItem(serverKey, value.trim().replace(/\/$/, ''))
+  const base = value.trim().replace(/\/$/, '')
+  if (base !== getServerBase()) clearAuth()
+  localStorage.setItem(serverKey, base)
 }
 
-export function getAuthToken() { return sessionStorage.getItem(tokenKey) }
+export function getAuthToken() { return sessionStorage.getItem(tokenKey) ?? localStorage.getItem(tokenKey) }
 export function getCachedUser(): AuthUser | null {
-  try { const value = sessionStorage.getItem(userKey); return value ? JSON.parse(value) as AuthUser : null }
+  try { const value = sessionStorage.getItem(userKey) ?? localStorage.getItem(userKey); return value ? JSON.parse(value) as AuthUser : null }
   catch { return null }
 }
-export function saveAuth(session: AuthSession) {
-  sessionStorage.setItem(tokenKey, session.token)
-  sessionStorage.setItem(userKey, JSON.stringify(session.user))
+export function saveAuth(session: AuthSession, remember: boolean) {
+  clearAuth()
+  const storage = remember ? localStorage : sessionStorage
+  storage.setItem(tokenKey, session.token)
+  storage.setItem(userKey, JSON.stringify(session.user))
 }
 export function clearAuth() {
-  sessionStorage.removeItem(tokenKey)
-  sessionStorage.removeItem(userKey)
+  for (const storage of [sessionStorage, localStorage]) {
+    storage.removeItem(tokenKey)
+    storage.removeItem(userKey)
+  }
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -107,7 +114,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
-    if (response.status === 401 && path !== '/auth/login' && path !== '/auth/register' && path !== '/student/login') {
+    if (response.status === 401 && token && token === getAuthToken() && base === getServerBase() && path !== '/auth/login' && path !== '/auth/register' && path !== '/student/login') {
       clearAuth()
       window.dispatchEvent(new Event('sac-auth-expired'))
     }
@@ -121,15 +128,32 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   discoverCentralServer: (roomCode?: string) => desktopInvoke<string>('discover_central_server', { roomCode: roomCode || null }),
   machineHostname: () => desktopInvoke<string>('machine_hostname'),
+  desktopAvailable: () => Boolean(window.__TAURI__?.core?.invoke),
+  startupEnabled: () => desktopInvoke<boolean>('startup_enabled'),
+  setStartupEnabled: (enabled: boolean) => desktopInvoke<void>('set_startup_enabled', { enabled }),
+  checkAgentInstaller: () => desktopInvoke<void>('check_agent_installer'),
   installStudentAgent: (apiBase: string, agentToken: string, screenToken: string) => desktopInvoke<void>('install_student_agent', { apiBase, agentToken, screenToken }),
-  health: () => request<{ status: string; service: string }>('/health'),
-  login: (username: string, password: string) => request<AuthSession>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) }),
+  health: async (base = getServerBase()) => {
+    if (!base) throw new Error('Chưa nhập địa chỉ API trung tâm.')
+    const response = await fetch(`${base}/api/health`, {
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+    })
+    if (!response.ok) throw new Error(`Máy chủ trả về HTTP ${response.status}.`)
+    const health = await response.json()
+    if (health?.status !== 'ok' || health?.service !== 'school-app-control') {
+      throw new Error('Địa chỉ này không trả về trạng thái của máy chủ THCSKL.')
+    }
+    return { status: 'ok', service: 'school-app-control' }
+  },
+  login: (username: string, password: string, remember: boolean) => request<AuthSession>('/auth/login', { method: 'POST', body: JSON.stringify({ username, password, remember }) }),
   register: (username: string, password: string) => request<AuthSession>('/auth/register', { method: 'POST', body: JSON.stringify({ username, password }) }),
-  me: () => request<AuthUser>('/auth/me'),
+  me: () => request<AuthUser>('/auth/me', { signal: AbortSignal.timeout(8000) }),
   studentLogin: (student_token: string) => request<StudentComputer>('/student/login', { method: 'POST', body: JSON.stringify({ student_token }) }),
-  studentMe: () => request<StudentComputer>('/student/me'),
+  studentMe: () => request<StudentComputer>('/student/me', { signal: AbortSignal.timeout(8000) }),
   studentGameAlerts: () => request<DeviceEvent[]>('/student/game-alerts'),
-  logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  logout: () => request<void>('/auth/logout', { method: 'POST', signal: AbortSignal.timeout(5000) }),
   dashboard: () => request<Dashboard>('/dashboard'),
   computers: () => request<Computer[]>('/computers'),
   computer: (id: string) => request<Computer>(`/computers/${id}`),
@@ -147,8 +171,8 @@ export const api = {
   deleteApplicationPolicy: (id: string) => request<void>(`/application-policies/${id}`, { method: 'DELETE' }),
   deviceEvents: () => request<DeviceEvent[]>('/device-events'),
   acknowledgeDeviceEvent: (id: number) => request<void>(`/device-events/${id}/acknowledge`, { method: 'POST' }),
-  issueAgentToken: (computerId: string) => request<{ token: string; screen_token: string }>(`/computers/${computerId}/agent-token`, { method: 'POST' }),
-  issueStudentToken: (computerId: string) => request<{ student_token: string }>(`/computers/${computerId}/student-token`, { method: 'POST' }),
+  issueDeviceCode: (computerId: string) => request<{ device_code: string }>(`/computers/${computerId}/device-code`, { method: 'POST' }),
+  setupDevice: (device_code: string, hostname: string) => request<{ agent_token: string; screen_token: string }>('/devices/setup', { method: 'POST', body: JSON.stringify({ device_code, hostname }) }),
   screenSessions: () => request<ScreenSession[]>('/screens/sessions'),
   createScreenSession: (computer_id: string, mode: 'view' | 'control') => request<ScreenSession>('/screens/sessions', { method: 'POST', body: JSON.stringify({ computer_id, mode }) }),
   endScreenSession: (id: string) => request<void>(`/screens/sessions/${id}`, { method: 'DELETE' }),
@@ -168,7 +192,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  enrollDevice: (room_code: string, hostname: string) => request<DeviceEnrollment>('/enroll', { method: 'POST', body: JSON.stringify({ room_code, hostname }) }),
+  enrollDevice: (room_code: string, hostname: string) => request<DeviceEnrollment>('/devices/enroll', { method: 'POST', body: JSON.stringify({ room_code, hostname }) }),
   deleteComputer: (id: string) =>
     request<void>(`/computers/${id}`, { method: 'DELETE' }),
 }
@@ -176,5 +200,6 @@ export const api = {
 async function desktopInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const invoke=window.__TAURI__?.core?.invoke
   if(!invoke) throw new Error('Chức năng này cần chạy trong THCSKL.exe trên Windows.')
-  return await invoke(command,args) as T
+  try { return await invoke(command, args) as T }
+  catch (cause) { if (typeof cause === 'string') throw new Error(cause); throw cause }
 }

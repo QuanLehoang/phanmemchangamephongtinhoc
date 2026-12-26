@@ -16,13 +16,14 @@ pub async fn connect(database_url: &str) -> anyhow::Result<SqlitePool> {
 }
 
 pub async fn list_computers(pool: &SqlitePool) -> anyhow::Result<Vec<Computer>> {
-    let rows = sqlx::query("SELECT id, hostname, ip_address, windows_user, operating_system, cpu, memory_gb, disk_gb, room, status, last_seen, policy_status FROM computers ORDER BY hostname")
+    let rows = sqlx::query("SELECT id, hostname, ip_address, windows_user, operating_system, cpu, memory_gb, disk_gb, room, status, last_seen, last_inventory_at, policy_status FROM computers ORDER BY hostname")
         .fetch_all(pool).await?;
     rows.into_iter().map(|r| Ok(Computer {
         id:r.try_get("id")?, hostname:r.try_get("hostname")?, ip_address:r.try_get("ip_address")?, windows_user:r.try_get("windows_user")?,
         operating_system:r.try_get("operating_system")?, cpu:r.try_get("cpu")?, memory_gb:r.try_get("memory_gb")?, disk_gb:r.try_get("disk_gb")?,
         room:r.try_get("room")?, status:if r.try_get::<String,_>("status")? == "online" {ComputerStatus::Online} else {ComputerStatus::Offline},
         last_seen:r.try_get::<Option<String>,_>("last_seen")?.and_then(|v|parse_timestamp(&v)),
+        last_inventory_at:r.try_get::<Option<String>,_>("last_inventory_at")?.and_then(|v|parse_timestamp(&v)),
         policy_status:r.try_get("policy_status")?,
     })).collect()
 }

@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const ITERATIONS: u32 = 600_000;
 const SESSION_SECONDS: i64 = 12 * 60 * 60;
+const REMEMBERED_SESSION_SECONDS: i64 = 30 * 24 * 60 * 60;
 
 pub async fn register(pool: &SqlitePool, input: Registration) -> anyhow::Result<AuthSession> {
     let username = input.username.trim().to_owned();
@@ -23,10 +24,10 @@ pub async fn register(pool: &SqlitePool, input: Registration) -> anyhow::Result<
         .bind(&username).bind(&username).execute(&mut *tx).await?;
     tx.commit().await?;
     let user = AuthUser { id, username, role: UserRole::Teacher };
-    create_session(pool, user).await
+    create_session(pool, user, false).await
 }
 
-pub async fn authenticate(pool: &SqlitePool, username: &str, password: &str) -> anyhow::Result<Option<AuthSession>> {
+pub async fn authenticate(pool: &SqlitePool, username: &str, password: &str, remember: bool) -> anyhow::Result<Option<AuthSession>> {
     let row = sqlx::query("SELECT id,username,password_hash,role FROM users WHERE username=? COLLATE NOCASE")
         .bind(username.trim()).fetch_optional(pool).await?;
     let Some(row) = row else {
@@ -46,7 +47,7 @@ pub async fn authenticate(pool: &SqlitePool, username: &str, password: &str) -> 
         .await.context("password verification task failed")?;
     if !valid { return Ok(None); }
     let role = parse_role(&role).context("invalid user role in database")?;
-    create_session(pool, AuthUser { id, username, role }).await.map(Some)
+    create_session(pool, AuthUser { id, username, role }, remember).await.map(Some)
 }
 
 pub async fn validate_session(pool: &SqlitePool, token: &str) -> anyhow::Result<Option<AuthUser>> {
@@ -65,9 +66,9 @@ pub async fn revoke_session(pool: &SqlitePool, token: &str) -> anyhow::Result<()
     Ok(())
 }
 
-async fn create_session(pool: &SqlitePool, user: AuthUser) -> anyhow::Result<AuthSession> {
+async fn create_session(pool: &SqlitePool, user: AuthUser, remember: bool) -> anyhow::Result<AuthSession> {
     let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
-    let expires_at = unix_time() + SESSION_SECONDS;
+    let expires_at = unix_time() + if remember { REMEMBERED_SESSION_SECONDS } else { SESSION_SECONDS };
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM sessions WHERE expires_at<=?").bind(unix_time()).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO sessions (token_hash,user_id,expires_at) VALUES (?,?,?)")

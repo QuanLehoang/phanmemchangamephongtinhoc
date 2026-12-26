@@ -45,7 +45,7 @@ New-Item -ItemType Directory -Force -Path $InstallRoot, $DataRoot, "$env:Program
 Copy-Item -LiteralPath $BinaryPath -Destination (Join-Path $InstallRoot 'sac-agent.exe') -Force
 Copy-Item -LiteralPath $screenBinary -Destination (Join-Path $InstallRoot 'sac-screen-client.exe') -Force
 $config = @{ api_base=$ApiBase.TrimEnd('/'); token=$AgentToken } | ConvertTo-Json -Compress
-Set-Content -LiteralPath (Join-Path $DataRoot 'agent.json') -Value $config -Encoding UTF8
+[IO.File]::WriteAllText((Join-Path $DataRoot 'agent.json'), $config, [Text.UTF8Encoding]::new($false))
 $runnerPath = Join-Path $DataRoot 'run-agent.ps1'
 $runner = @"
 `$env:SAC_AGENT_CONFIG = '$DataRoot\agent.json'
@@ -60,7 +60,7 @@ $screenRoot = Join-Path $env:ProgramData 'THCSKL\ScreenClient'
 New-Item -ItemType Directory -Force -Path $screenRoot | Out-Null
 $screenConfigPath = Join-Path $screenRoot 'screen.json'
 $screenConfig = @{ api_base=$ApiBase.TrimEnd('/'); token=$ScreenToken } | ConvertTo-Json -Compress
-Set-Content -LiteralPath $screenConfigPath -Value $screenConfig -Encoding UTF8
+[IO.File]::WriteAllText($screenConfigPath, $screenConfig, [Text.UTF8Encoding]::new($false))
 & icacls.exe $screenRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
 $runKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 if (-not (Test-Path $runKey)) { New-Item -Path $runKey -Force | Out-Null }

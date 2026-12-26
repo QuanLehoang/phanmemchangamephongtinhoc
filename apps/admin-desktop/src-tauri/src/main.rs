@@ -10,6 +10,56 @@ fn machine_hostname() -> String {
 }
 
 #[tauri::command]
+fn startup_enabled() -> Result<bool, String> {
+    let value = run_startup_settings(None)?;
+    Ok(value.trim() == "enabled")
+}
+
+#[tauri::command]
+fn set_startup_enabled(enabled: bool) -> Result<(), String> {
+    run_startup_settings(Some(enabled)).map(|_| ())
+}
+
+fn run_startup_settings(enabled: Option<bool>) -> Result<String, String> {
+    let exe = env::current_exe().map_err(|error| error.to_string())?;
+    let system_root = env::var_os("SystemRoot").ok_or("Không tìm thấy thư mục Windows.")?;
+    let powershell = PathBuf::from(system_root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let action = match enabled {
+        None => "read",
+        Some(true) => "enable",
+        Some(false) => "disable",
+    };
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$name = 'THCSKL Desktop'
+$command = '"' + $env:THCSKL_STARTUP_EXE + '"'
+if ($env:THCSKL_STARTUP_ACTION -eq 'enable') {
+    if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey -Force | Out-Null }
+    New-ItemProperty -LiteralPath $runKey -Name $name -Value $command -PropertyType String -Force | Out-Null
+} elseif ($env:THCSKL_STARTUP_ACTION -eq 'disable') {
+    if ($null -ne (Get-ItemProperty -LiteralPath $runKey -Name $name -ErrorAction SilentlyContinue)) {
+        Remove-ItemProperty -LiteralPath $runKey -Name $name
+    }
+} else {
+    $entry = Get-ItemProperty -LiteralPath $runKey -Name $name -ErrorAction SilentlyContinue
+    if ($entry -and $entry.$name -eq $command) { 'enabled' }
+}
+"#;
+    let output = Command::new(powershell)
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("THCSKL_STARTUP_EXE", exe)
+        .env("THCSKL_STARTUP_ACTION", action)
+        .creation_flags(0x08000000)
+        .output()
+        .map_err(|error| format!("Không mở được tùy chọn khởi động Windows: {error}"))?;
+    if !output.status.success() {
+        return Err("Không cập nhật được tùy chọn khởi động Windows cho tài khoản này.".into());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[tauri::command]
 fn discover_central_server(room_code: Option<String>) -> Result<String, String> {
     let code=room_code.unwrap_or_default().trim().to_owned();
     if !code.is_empty() && (code.len()!=10 || !code.bytes().all(|b|b.is_ascii_digit())) {
@@ -38,32 +88,46 @@ fn discover_central_server(room_code: Option<String>) -> Result<String, String> 
 }
 
 #[tauri::command]
+fn check_agent_installer() -> Result<(), String> {
+    installer_directory().map(|_| ())
+}
+
+fn installer_directory() -> Result<PathBuf, String> {
+    let app_dir=env::current_exe().map_err(|error|error.to_string())?.parent().map(PathBuf::from).ok_or("Không xác định được thư mục ứng dụng.")?;
+    for name in ["install-agent.ps1", "sac-agent.exe", "sac-screen-client.exe", "apply-game-blocking.ps1", "game-blocklist.json"] {
+        if !app_dir.join(name).is_file() {
+            return Err(format!("Thiếu {name}. Hãy mở THCSKL.exe từ thư mục đã giải nén đầy đủ bộ cài Windows."));
+        }
+    }
+    Ok(app_dir)
+}
+
+#[tauri::command]
 fn install_student_agent(api_base:String,agent_token:String,screen_token:String)->Result<(),String>{
     if !is_allowed_lan_api(&api_base){return Err("Địa chỉ máy chủ phải dùng HTTPS hoặc là IP riêng trong mạng LAN.".into())}
     if agent_token.len()<32||screen_token.len()<32{return Err("Mã Agent hoặc Screen Client không hợp lệ.".into())}
-    let app_dir=env::current_exe().map_err(|error|error.to_string())?.parent().map(PathBuf::from).ok_or("Không xác định được thư mục ứng dụng.")?;
+    let app_dir = installer_directory()?;
     let installer=app_dir.join("install-agent.ps1");
     let binary=app_dir.join("sac-agent.exe");
-    let screen_binary=app_dir.join("sac-screen-client.exe");
-    for path in [&installer,&binary,&screen_binary]{if !path.is_file(){return Err(format!("Thiếu thành phần {}. Hãy giải nén đầy đủ THCSKL-Windows.zip rồi chạy THCSKL.exe trong thư mục đó.",path.display()))}}
     let local=env::var_os("LOCALAPPDATA").map(PathBuf::from).ok_or("Không tìm thấy thư mục hồ sơ Windows.")?;
     let temp_script=local.join(format!("THCSKL-setup-{}.ps1",uuid::Uuid::new_v4().simple()));
     let script=format!(
         "$ErrorActionPreference='Stop'\n& {} -ApiBase {} -AgentToken {} -ScreenToken {} -BinaryPath {}\nif (-not $?) {{ exit 1 }}\n",
         ps_quote(&installer.to_string_lossy()),ps_quote(&api_base),ps_quote(&agent_token),ps_quote(&screen_token),ps_quote(&binary.to_string_lossy())
     );
-    fs::write(&temp_script,script).map_err(|error|format!("Không tạo được cấu hình cài đặt an toàn: {error}"))?;
+    fs::write(&temp_script, format!("\u{feff}{script}"))
+        .map_err(|error| format!("Không tạo được cấu hình cài đặt: {error}"))?;
     let powershell=env::var("SystemRoot").unwrap_or_else(|_|r"C:\Windows".into());
     let powershell=PathBuf::from(powershell).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
     let elevated_script=format!(
         "$p=Start-Process -FilePath {} -Verb RunAs -Wait -PassThru -ArgumentList @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File',{}); exit $p.ExitCode",
-        ps_quote(&powershell.to_string_lossy()),ps_quote(&temp_script.to_string_lossy())
+        ps_quote(&powershell.to_string_lossy()), ps_quote(&temp_script.to_string_lossy())
     );
     let result=Command::new(&powershell).args(["-NoProfile","-NonInteractive","-Command",&elevated_script]).creation_flags(0x08000000).status();
     let _=fs::remove_file(&temp_script);
     match result {
         Ok(status) if status.success()=>Ok(()),
-        Ok(_)=>Err("Chưa cài được Agent. Hãy chấp thuận yêu cầu quản trị viên Windows rồi thử nhập lại mã phòng.".into()),
+        Ok(_)=>Err("Chưa cài được Agent. Hãy chấp thuận yêu cầu quản trị viên Windows rồi thử lại.".into()),
         Err(error)=>Err(format!("Không khởi động được cài đặt Agent: {error}")),
     }
 }
@@ -81,7 +145,7 @@ fn is_private_ip(ip:std::net::IpAddr)->bool{match ip{std::net::IpAddr::V4(value)
 
 fn main(){
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![machine_hostname,discover_central_server,install_student_agent])
+        .invoke_handler(tauri::generate_handler![machine_hostname, startup_enabled, set_startup_enabled, discover_central_server,check_agent_installer,install_student_agent])
         .run(tauri::generate_context!())
         .expect("failed to run School App Control desktop app");
 }

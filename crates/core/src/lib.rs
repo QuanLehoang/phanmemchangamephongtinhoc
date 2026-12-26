@@ -76,7 +76,7 @@ pub struct Computer {
     pub windows_user: Option<String>, pub operating_system: Option<String>,
     pub cpu: Option<String>, pub memory_gb: Option<f64>, pub disk_gb: Option<f64>,
     pub room: Option<String>, pub status: ComputerStatus,
-    pub last_seen: Option<DateTime<Utc>>, pub policy_status: String,
+    pub last_seen: Option<DateTime<Utc>>, pub last_inventory_at: Option<DateTime<Utc>>, pub policy_status: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +107,20 @@ pub struct DeviceEnrollmentInput { pub room_code: String, pub hostname: String }
 pub struct DeviceEnrollment {
     pub computer_id: String, pub hostname: String, pub room: String,
     pub agent_token: String, pub screen_token: String, pub student_token: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DeviceCodeEnrollment {
+    pub computer_id: String,
+    pub hostname: String,
+    pub room: String,
+    pub device_code: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeviceSetupInput {
+    pub device_code: String,
+    pub hostname: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -160,7 +174,12 @@ pub struct AuthUser { pub id: String, pub username: String, pub role: UserRole }
 pub struct AuthSession { pub token: String, pub user: AuthUser }
 
 #[derive(Debug, Deserialize)]
-pub struct Credentials { pub username: String, pub password: String }
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+    #[serde(default)]
+    pub remember: bool,
+}
 
 #[derive(Debug, Deserialize)]
 pub struct Registration { pub username: String, pub password: String }

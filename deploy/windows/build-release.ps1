@@ -18,6 +18,8 @@ try {
   Copy-Item (Join-Path $repoRoot 'target\release\sac-agent.exe') (Join-Path $package 'sac-agent.exe') -Force
   Copy-Item (Join-Path $repoRoot 'target\release\sac-screen-client.exe') (Join-Path $package 'sac-screen-client.exe') -Force
   Copy-Item (Join-Path $PSScriptRoot 'install-server.ps1') $package -Force
+  Copy-Item (Join-Path $PSScriptRoot 'start-server-lan.ps1') $package -Force
+  Copy-Item (Join-Path $PSScriptRoot 'start-server-lan.cmd') $package -Force
   Copy-Item (Join-Path $PSScriptRoot 'install-agent.ps1') $package -Force
   Copy-Item (Join-Path $PSScriptRoot 'apply-game-blocking.ps1') $package -Force
   Copy-Item (Join-Path $PSScriptRoot 'remove-game-blocking.ps1') $package -Force

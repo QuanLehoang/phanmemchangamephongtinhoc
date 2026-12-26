@@ -24,7 +24,9 @@ Script đăng ký Scheduled Task chạy dưới tài khoản SYSTEM khi Windows 
 
 ## 3. Kết nối trong LAN của trường
 
-Script cài máy chủ đặt API ở `0.0.0.0:8787`, mở TCP 8787 và UDP 8788 trong Windows Firewall ở profile Domain hoặc Private, rồi bật khám phá máy chủ trong LAN. Chỉ dùng các cổng này trong mạng riêng của trường. Khi kết nối qua Internet hoặc mạng không tin cậy, cần đặt HTTPS reverse proxy với chứng chỉ hợp lệ và chỉ mở cổng HTTPS.
+Script cài máy chủ đặt API ở `0.0.0.0:8787`, mở TCP 8787 và UDP 8788 trong Windows Firewall với địa chỉ đích `LocalSubnet`, rồi bật khám phá máy chủ trong LAN. Chỉ dùng các cổng này trong mạng riêng của trường. Khi kết nối qua Internet hoặc mạng không tin cậy, cần đặt HTTPS reverse proxy với chứng chỉ hợp lệ và chỉ mở cổng HTTPS.
+
+Để thử nhanh không cần Scheduled Task, bấm đúp `start-server-lan.cmd` trong bộ cài và chấp thuận UAC. Script sẽ mở firewall cho `LocalSubnet`, chạy API trên `0.0.0.0:8787` và bật UDP 8788. Giữ cửa sổ đang chạy server mở. Không mở trực tiếp `sac-server.exe`, vì mặc định của file đó chỉ nghe `127.0.0.1`.
 
 Mở `THCSKL.exe` trên từng máy người dùng, chọn **Tự tìm máy chủ trong LAN**, bấm **Kiểm tra**, rồi đăng nhập. Bạn cũng có thể nhập trực tiếp địa chỉ `http://192.168.x.x:8787` của máy chủ. `localhost` trên máy người dùng là máy của họ, không phải máy chủ trường.
 

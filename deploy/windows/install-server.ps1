@@ -33,14 +33,16 @@ New-Item -ItemType Directory -Force -Path $InstallRoot, "$DataRoot\data" | Out-N
 Copy-Item -LiteralPath $BinaryPath -Destination (Join-Path $InstallRoot 'sac-server.exe') -Force
 
 if (-not (Get-NetFirewallRule -DisplayName 'THCSKL School App Control API LAN' -ErrorAction SilentlyContinue)) {
-  New-NetFirewallRule -DisplayName 'THCSKL School App Control API LAN' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8787 -Profile Domain,Private | Out-Null
+  New-NetFirewallRule -DisplayName 'THCSKL School App Control API LAN' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8787 -Profile Any -RemoteAddress LocalSubnet | Out-Null
 } else {
-  Set-NetFirewallRule -DisplayName 'THCSKL School App Control API LAN' -Profile Domain,Private -Enabled True | Out-Null
+  Set-NetFirewallRule -DisplayName 'THCSKL School App Control API LAN' -Profile Any -Enabled True | Out-Null
+  Get-NetFirewallRule -DisplayName 'THCSKL School App Control API LAN' | Get-NetFirewallAddressFilter | Set-NetFirewallAddressFilter -RemoteAddress LocalSubnet | Out-Null
 }
 if (-not (Get-NetFirewallRule -DisplayName 'THCSKL School App Control Discovery LAN' -ErrorAction SilentlyContinue)) {
-  New-NetFirewallRule -DisplayName 'THCSKL School App Control Discovery LAN' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 8788 -Profile Domain,Private | Out-Null
+  New-NetFirewallRule -DisplayName 'THCSKL School App Control Discovery LAN' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 8788 -Profile Any -RemoteAddress LocalSubnet | Out-Null
 } else {
-  Set-NetFirewallRule -DisplayName 'THCSKL School App Control Discovery LAN' -Profile Domain,Private -Enabled True | Out-Null
+  Set-NetFirewallRule -DisplayName 'THCSKL School App Control Discovery LAN' -Profile Any -Enabled True | Out-Null
+  Get-NetFirewallRule -DisplayName 'THCSKL School App Control Discovery LAN' | Get-NetFirewallAddressFilter | Set-NetFirewallAddressFilter -RemoteAddress LocalSubnet | Out-Null
 }
 
 $runnerPath = Join-Path $DataRoot 'run-server.ps1'

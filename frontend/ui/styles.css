@@ -648,6 +648,8 @@ body { color: #202631; background: #f4f5f7; }
 .auth-hint { border-color: #e1e5ea; border-radius: 4px; background: #f7f8fa; color: #596474; }
 .auth-hint b { color: #303846; }
 .auth-footer { border-color: #e6e9ed; }
+.auth-card form label.auth-option { display: flex; align-items: center; gap: 8px; }
+.auth-card form label.auth-option input { width: 16px; height: 16px; margin: 0; accent-color: #315f9d; }
 .api-notice { border-color: #e5c98c; border-radius: 4px; background: #fff9eb; color: #6a5122; }
 .toast { border-radius: 4px; box-shadow: 0 4px 14px rgba(16, 24, 40, .12); }
 

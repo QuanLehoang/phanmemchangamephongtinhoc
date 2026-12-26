@@ -6,69 +6,113 @@ use sac_core::{
     ApplicationRequestInput, DetectedGame, DeviceEnrollment, DeviceEnrollmentInput, DeviceEvent, DownloadRequest, InstalledApplication, UserRole,
 };
 use sha2::{Digest, Sha256};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 
 pub async fn issue_token(pool: &SqlitePool, computer_id: &str, actor_id: &str) -> anyhow::Result<(String,String)> {
-    let exists = sqlx::query("SELECT 1 FROM computers WHERE id=?").bind(computer_id).fetch_optional(pool).await?.is_some();
-    anyhow::ensure!(exists, "computer not found");
-    let token = uuid::Uuid::new_v4().simple().to_string() + &uuid::Uuid::new_v4().simple().to_string();
-    let hash = token_hash(&token);
-    let screen_token = uuid::Uuid::new_v4().simple().to_string() + &uuid::Uuid::new_v4().simple().to_string();
-    let screen_hash = token_hash(&screen_token);
     let mut tx = pool.begin().await?;
-    sqlx::query("INSERT INTO agent_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash, created_at=datetime('now')")
-        .bind(computer_id).bind(hash).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO screen_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash, created_at=datetime('now')")
-        .bind(computer_id).bind(screen_hash).execute(&mut *tx).await?;
+    let exists = sqlx::query("SELECT 1 FROM computers WHERE id=?").bind(computer_id).fetch_optional(&mut *tx).await?.is_some();
+    anyhow::ensure!(exists, "computer not found");
+    let tokens = replace_installation_tokens(&mut tx, computer_id).await?;
     sqlx::query("INSERT INTO activity_log(actor,action,subject) SELECT username,'agent_token_issued',hostname FROM users,computers WHERE users.id=? AND computers.id=?")
         .bind(actor_id).bind(computer_id).execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok((token,screen_token))
+    Ok((tokens.agent_token, tokens.screen_token))
+}
+
+async fn replace_installation_tokens(connection: &mut SqliteConnection, computer_id: &str) -> anyhow::Result<sac_core::AgentProvisioningTokens> {
+    let agent_token = new_device_token();
+    let screen_token = new_device_token();
+    sqlx::query("INSERT INTO agent_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash, created_at=datetime('now')")
+        .bind(computer_id).bind(token_hash(&agent_token)).execute(&mut *connection).await?;
+    sqlx::query("INSERT INTO screen_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash, created_at=datetime('now')")
+        .bind(computer_id).bind(token_hash(&screen_token)).execute(&mut *connection).await?;
+    Ok(sac_core::AgentProvisioningTokens { agent_token, screen_token })
 }
 
 pub async fn issue_student_token(pool:&SqlitePool,computer_id:&str,actor_id:&str)->anyhow::Result<String>{
-    let hostname=sqlx::query_scalar::<_,String>("SELECT hostname FROM computers WHERE id=?").bind(computer_id).fetch_optional(pool).await?.context("computer not found")?;
-    let token=uuid::Uuid::new_v4().simple().to_string()+&uuid::Uuid::new_v4().simple().to_string();
-    sqlx::query("INSERT INTO student_device_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=datetime('now')")
-        .bind(computer_id).bind(token_hash(&token)).execute(pool).await?;
+    let mut tx = pool.begin().await?;
+    let hostname=sqlx::query_scalar::<_,String>("SELECT hostname FROM computers WHERE id=?").bind(computer_id).fetch_optional(&mut *tx).await?.context("computer not found")?;
+    let token = replace_device_code(&mut tx, computer_id).await?;
     sqlx::query("INSERT INTO activity_log(actor,action,subject) VALUES((SELECT username FROM users WHERE id=?),'student_token_issued',?)")
-        .bind(actor_id).bind(hostname).execute(pool).await?;
+        .bind(actor_id).bind(hostname).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(token)
 }
 
-pub async fn enroll_device(pool:&SqlitePool,input:DeviceEnrollmentInput)->anyhow::Result<DeviceEnrollment>{
+fn new_device_token() -> String {
+    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+}
+
+async fn replace_device_code(connection: &mut SqliteConnection, computer_id: &str) -> anyhow::Result<String> {
+    let code = new_device_token();
+    sqlx::query("INSERT INTO student_device_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=datetime('now')")
+        .bind(computer_id).bind(token_hash(&code)).execute(connection).await?;
+    Ok(code)
+}
+
+pub async fn provision_device(pool: &SqlitePool, code: &str, hostname: &str, actor_id: &str) -> anyhow::Result<Option<sac_core::AgentProvisioningTokens>> {
+    let code = code.trim();
+    if code.len() != 64 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(None);
+    }
+    let mut tx = pool.begin().await?;
+    let computer_id = sqlx::query_scalar::<_, String>(
+        "SELECT c.id FROM student_device_tokens t JOIN computers c ON c.id=t.computer_id WHERE t.token_hash=? AND c.hostname=? COLLATE NOCASE",
+    )
+        .bind(token_hash(code)).bind(hostname.trim()).fetch_optional(&mut *tx).await?;
+    let Some(computer_id) = computer_id else { return Ok(None) };
+    let tokens = replace_installation_tokens(&mut tx, &computer_id).await?;
+    sqlx::query("INSERT INTO activity_log(actor,action,subject) SELECT username,'agent_token_issued',hostname FROM users,computers WHERE users.id=? AND computers.id=?")
+        .bind(actor_id).bind(&computer_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Some(tokens))
+}
+
+pub async fn enroll_device(pool: &SqlitePool, input: DeviceEnrollmentInput) -> anyhow::Result<DeviceEnrollment> {
+    let mut tx = pool.begin().await?;
+    let enrollment = enroll_device_with_code(&mut tx, input).await?;
+    let tokens = replace_installation_tokens(&mut tx, &enrollment.computer_id).await?;
+    tx.commit().await?;
+    Ok(DeviceEnrollment {
+        computer_id: enrollment.computer_id,
+        hostname: enrollment.hostname,
+        room: enrollment.room,
+        agent_token: tokens.agent_token,
+        screen_token: tokens.screen_token,
+        student_token: enrollment.device_code,
+    })
+}
+
+pub async fn enroll_with_code(pool: &SqlitePool, input: DeviceEnrollmentInput) -> anyhow::Result<sac_core::DeviceCodeEnrollment> {
+    let mut tx = pool.begin().await?;
+    let enrollment = enroll_device_with_code(&mut tx, input).await?;
+    tx.commit().await?;
+    Ok(enrollment)
+}
+
+async fn enroll_device_with_code(connection: &mut SqliteConnection, input: DeviceEnrollmentInput) -> anyhow::Result<sac_core::DeviceCodeEnrollment> {
     let code=input.room_code.trim();
     anyhow::ensure!(code.len()==10&&code.bytes().all(|b|b.is_ascii_digit()),"Mã phòng phải gồm 10 chữ số");
     let hostname=input.hostname.trim().to_owned();
     anyhow::ensure!(!hostname.is_empty()&&hostname.chars().count()<=128,"Tên máy phải dài từ 1 đến 128 ký tự");
     let code_hash=token_hash(code);
-    let mut tx=pool.begin().await?;
-    let room=sqlx::query("SELECT name FROM rooms WHERE join_code_hash=?").bind(code_hash).fetch_optional(&mut *tx).await?.context("Mã phòng không hợp lệ hoặc đã được đổi")?;
+    let room=sqlx::query("SELECT name FROM rooms WHERE join_code_hash=?").bind(code_hash).fetch_optional(&mut *connection).await?.context("Mã phòng không hợp lệ hoặc đã được đổi")?;
     let room_name:String=room.try_get("name")?;
-    let existing=sqlx::query("SELECT id,room FROM computers WHERE hostname=? COLLATE NOCASE").bind(&hostname).fetch_optional(&mut *tx).await?;
+    let existing=sqlx::query("SELECT id,room FROM computers WHERE hostname=? COLLATE NOCASE").bind(&hostname).fetch_optional(&mut *connection).await?;
     let computer_id=if let Some(row)=existing {
         let current_room:Option<String>=row.try_get("room")?;
         anyhow::ensure!(current_room.as_deref().is_none_or(|value|value.eq_ignore_ascii_case(&room_name)),"Tên máy này đã được đăng ký trong phòng khác");
         let id:String=row.try_get("id")?;
-        sqlx::query("UPDATE computers SET room=?,status='offline' WHERE id=?").bind(&room_name).bind(&id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE computers SET room=? WHERE id=?").bind(&room_name).bind(&id).execute(&mut *connection).await?;
         id
     } else {
         let id=uuid::Uuid::new_v4().to_string();
-        sqlx::query("INSERT INTO computers(id,hostname,room,status,policy_status) VALUES(?,?,?,'offline','not_assigned')").bind(&id).bind(&hostname).bind(&room_name).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO computers(id,hostname,room,status,policy_status) VALUES(?,?,?,'offline','not_assigned')").bind(&id).bind(&hostname).bind(&room_name).execute(&mut *connection).await?;
         id
     };
-    let agent_token=uuid::Uuid::new_v4().simple().to_string()+&uuid::Uuid::new_v4().simple().to_string();
-    let screen_token=uuid::Uuid::new_v4().simple().to_string()+&uuid::Uuid::new_v4().simple().to_string();
-    let student_token=uuid::Uuid::new_v4().simple().to_string()+&uuid::Uuid::new_v4().simple().to_string();
-    sqlx::query("INSERT INTO agent_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=datetime('now')")
-        .bind(&computer_id).bind(token_hash(&agent_token)).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO screen_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=datetime('now')")
-        .bind(&computer_id).bind(token_hash(&screen_token)).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO student_device_tokens(computer_id,token_hash) VALUES(?,?) ON CONFLICT(computer_id) DO UPDATE SET token_hash=excluded.token_hash,created_at=datetime('now')")
-        .bind(&computer_id).bind(token_hash(&student_token)).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO activity_log(action,subject) VALUES('device_enrolled',?)").bind(&hostname).execute(&mut *tx).await?;
-    tx.commit().await?;
-    Ok(DeviceEnrollment{computer_id,hostname,room:room_name,agent_token,screen_token,student_token})
+    let device_code = replace_device_code(connection, &computer_id).await?;
+    sqlx::query("INSERT INTO activity_log(action,subject) VALUES('device_enrolled',?)").bind(&hostname).execute(connection).await?;
+    Ok(sac_core::DeviceCodeEnrollment { computer_id, hostname, room: room_name, device_code })
 }
 
 pub async fn authenticate_agent(pool: &SqlitePool, token: &str) -> anyhow::Result<Option<(String, String)>> {
@@ -327,6 +371,8 @@ pub async fn sync_applications(pool: &SqlitePool, computer_id: &str, apps: Vec<A
         if unique.insert(key) { clean.push((name,version,publisher)); }
     }
     let now=Utc::now().to_rfc3339();
+    sqlx::query("UPDATE computers SET last_inventory_at=? WHERE id=?")
+        .bind(&now).bind(computer_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE computer_applications SET is_installed=0 WHERE computer_id=? AND is_installed=1").bind(computer_id).execute(&mut *tx).await?;
     for (name,version,publisher) in &clean {
         sqlx::query("INSERT INTO computer_applications(id,computer_id,name,version,publisher,is_installed,first_seen,last_seen) VALUES(?,?,?,?,?,1,?,?) ON CONFLICT(computer_id,name,version,publisher) DO UPDATE SET is_installed=1,last_seen=excluded.last_seen")

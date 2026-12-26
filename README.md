@@ -4,9 +4,9 @@ Nền tảng quản lý phòng máy trường học. Dự án gồm API Axum/SQL
 
 ## Trạng thái
 
-Dashboard, quản lý máy/phòng, đăng nhập và phân quyền đã hoạt động. Agent gửi heartbeat, phần cứng, inventory ứng dụng Windows và yêu cầu cách ly EXE/MSI. Screen Client chạy dưới người dùng đang đăng nhập, yêu cầu xác nhận xem/điều khiển và gửi ảnh JPEG khoảng một khung hình/giây; lệnh điều khiển bị giới hạn. Giáo viên xem thumbnail theo phòng và chỉ có thể điều khiển phiên được học sinh chấp thuận. Quản trị viên quản lý allowlist/blocklist và cảnh báo. File chỉ được cho phép sau khi Defender báo sạch. Mật khẩu được băm PBKDF2-HMAC-SHA256; session có hạn 12 giờ. Database mới không chứa số liệu máy/phòng giả.
+Dashboard, quản lý máy/phòng, đăng nhập và phân quyền đã hoạt động. Trang **Chuẩn bị tiết học** lọc theo phòng và ứng dụng để cho biết máy sẵn sàng, thiếu ứng dụng, offline hoặc cần đồng bộ inventory. Agent gửi heartbeat, phần cứng, inventory ứng dụng Windows và yêu cầu cách ly EXE/MSI. Screen Client chạy dưới người dùng đang đăng nhập, yêu cầu xác nhận xem/điều khiển và gửi ảnh JPEG khoảng một khung hình/giây; lệnh điều khiển bị giới hạn. Giáo viên xem thumbnail theo phòng và chỉ có thể điều khiển phiên được học sinh chấp thuận. Quản trị viên quản lý allowlist/blocklist và cảnh báo. File chỉ được cho phép sau khi Defender báo sạch. Mật khẩu được băm PBKDF2-HMAC-SHA256; session có hạn 12 giờ. Database mới không chứa số liệu máy/phòng giả.
 
-Agent theo dõi Downloads, cách ly `.exe`/`.msi`, tự từ chối file khớp danh mục game mặc định và áp dụng AppLocker để chặn trước khi chạy các tên game đã biết. File bị đổi tên hoặc game chưa có trong danh mục vẫn có thể lọt; chặn mọi ứng dụng không được duyệt cần allowlist AppLocker/WDAC riêng và có thể chặn nhầm phần mềm học tập. Xem [hướng dẫn Windows Agent và máy chủ](deploy/windows/README.md).
+Agent kiểm kê phần mềm khi khởi động và báo game phát hiện được để quản trị viên xem lại. Agent theo dõi thư mục Downloads, cách ly bộ cài và tự từ chối tệp khớp danh mục game. AppLocker chặn chạy các tệp khớp quy tắc khi chế độ thực thi được bật. Game portable, tệp đổi tên và game ngoài danh mục có thể cần kiểm tra riêng. Xem [hướng dẫn Windows Agent và máy chủ](deploy/windows/README.md).
 
 ## Yêu cầu
 
@@ -49,10 +49,10 @@ Mở URL Vite hiển thị trong terminal. Màn hình đăng nhập mặc địn
 - `GET /api/rooms` — danh sách phòng cùng số máy
 - `POST /api/rooms` — tạo phòng (`{"name":"Phòng Tin học 1"}`)
 - `DELETE /api/rooms/{id}` — xóa phòng và đưa máy trong phòng về trạng thái chưa phân phòng
-- `POST /api/computers/{id}/agent-token` — Admin cấp/đổi token Agent một lần
-- `POST /api/computers/{id}/student-token` — Admin cấp/đổi mã đăng nhập máy học sinh
+- `POST /api/computers/{id}/device-code` — quản trị viên cấp mã máy trạm dùng cho đăng nhập học sinh và cài đặt
+- `POST /api/devices/setup` — quản trị viên nhập mã máy trạm để cấp thông tin kết nối cho Agent và Screen Client
+- `POST /api/devices/enroll` — đăng ký máy bằng mã phòng và nhận mã máy trạm
 - `POST /api/rooms/{id}/join-code` — Admin cấp lại mã tham gia phòng
-- `POST /api/enroll` — đăng ký máy bằng mã phòng, trả về các mã Agent, Screen Client và học sinh
 - `POST /api/student/login` — kiểm tra mã học sinh cho kênh cảnh báo riêng của máy
 - `GET /api/download-requests` — danh sách file cách ly và kết quả quét (đăng nhập)
 - `POST /api/download-requests/{id}/decision` — Admin duyệt hoặc từ chối file
