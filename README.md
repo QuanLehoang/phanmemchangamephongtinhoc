@@ -20,6 +20,8 @@ Agent kiểm kê phần mềm khi khởi động và báo game phát hiện đư
 - **App** (máy học sinh): `sac-agent.exe` và `sac-screen-client.exe` đọc `api_base` từ `agent.json` / `screen.json`; đặt biến môi trường `SAC_API_BASE` để trỏ tạm sang backend khác khi test liên thông. URL trên Internet bắt buộc HTTPS.
 - **Backend**: `sac-server` (Axum + SQLite, local/LAN) hoặc `workers/` (Cloudflare Workers + D1, dùng chung `migrations/`). Hợp đồng API dùng chung cho cả hai nằm ở [docs/API_CONTRACT.md](docs/API_CONTRACT.md); hướng dẫn triển khai Worker ở [workers/README.md](workers/README.md).
 
+Bản Web triển khai online (Cloudflare Pages + Workers, cho máy giáo viên mở bằng trình duyệt): xem [docs/DEPLOY_WEB.md](docs/DEPLOY_WEB.md). Tóm tắt: `cd workers` → `wrangler d1 create sac-db` → migrate + `set-password` → `npm run deploy`; rồi ở gốc repo điền `VITE_API_BASE_URL` vào `.env` và chạy `npm run deploy:web` (hoặc đẩy `main` để GitHub Actions tự deploy).
+
 ## Chạy trong môi trường phát triển
 
 Terminal 1, từ thư mục gốc:

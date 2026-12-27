@@ -37,7 +37,7 @@ export function ScreenSharingView({ computers, rooms }: { computers: Computer[];
       const session = sessions.find(item => item.computer_id === pc.id)
       return <article className="screen-card" key={pc.id}>
         <button className="screen-preview" onClick={() => setSelected(pc)} aria-label={`Mở màn hình ${pc.hostname}`}>
-          {session?.status === 'active' ? <ScreenImage computerId={pc.id} alt={`Màn hình ${pc.hostname}`} /> : <div className="screen-placeholder"><Monitor size={33}/><span>{session?.status === 'pending' ? 'Đang chờ học sinh chấp thuận…' : pc.status === 'online' ? 'Chưa có phiên chia sẻ' : 'Máy đang offline'}</span></div>}
+          <div className="screen-placeholder"><Monitor size={33}/><span>{session?.status === 'active' ? 'Đang phát · bấm để xem trực tiếp' : session?.status === 'pending' ? 'Đang chờ học sinh chấp thuận…' : pc.status === 'online' ? 'Chưa có phiên chia sẻ' : 'Máy đang offline'}</span></div>
           <span className={`screen-live ${session?.status === 'active' ? 'on' : ''}`}>{session?.status === 'active' ? 'ĐANG PHÁT' : session?.status === 'pending' ? 'ĐANG CHỜ' : 'CHƯA CHIA SẺ'}</span>
         </button>
         <div className="screen-card-meta"><div><b>{pc.hostname}</b><small>{pc.room || 'Chưa phân phòng'} · {pc.windows_user || 'Chưa rõ người dùng'}</small></div><span className={`health-dot ${pc.status === 'online' ? 'green' : 'slate'}`} title={pc.status === 'online' ? 'Online' : 'Offline'}/></div>
