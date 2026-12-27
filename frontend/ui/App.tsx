@@ -6,7 +6,7 @@ import {
   LayoutDashboard, ListFilter, Menu, Monitor, MoreHorizontal, Plus, RefreshCw,
   Search, ShieldAlert, ShieldCheck, Trash2, Users, Wifi, WifiOff, X, ClipboardCheck,
 } from 'lucide-react'
-import { api, clearAuth, getAuthToken, getCachedUser, getServerBase, saveAuth, saveServerBase, type ApplicationPolicy, type ApplicationPolicyInput, type ApplicationRequest, type AuthSession, type AuthUser, type Computer as Pc, type Dashboard, type Room, type DownloadRequest as DownloadItem, type DeviceEnrollment, type DeviceEvent, type DetectedGame, type InstalledApplication, type StudentComputer } from '../api'
+import { api, clearAuth, configuredServerBase, getAuthToken, getCachedUser, getServerBase, saveAuth, saveServerBase, type ApplicationPolicy, type ApplicationPolicyInput, type ApplicationRequest, type AuthSession, type AuthUser, type Computer as Pc, type Dashboard, type Room, type DownloadRequest as DownloadItem, type DeviceEnrollment, type DeviceEvent, type DetectedGame, type InstalledApplication, type StudentComputer } from '../api'
 import { ApplicationPoliciesView, ApplicationRequestsView, ApplicationsView, DetectedGamesView, SecurityAlertsView, StudentGameAlertsView } from './ApplicationControl'
 import { ScreenSharingView } from './ScreenSharing'
 import { LessonReadinessView } from './LessonReadiness'
@@ -395,16 +395,20 @@ function AuthScreen({ initialError, onSuccess }: { initialError: string; onSucce
     setServerOnline(false)
     const address = candidate.trim()
     let parsed: URL
+    if (!address) {
+      setError('Nhập địa chỉ máy chủ API, ví dụ URL HTTPS của Cloudflare Workers hoặc http://192.168.x.x:8787 khi chạy nội bộ.')
+      return
+    }
     try {
       parsed = new URL(isPrivateIpv4(address) ? `http://${address}:8787` : address)
     } catch {
-      setError('Nhập địa chỉ LAN được hiển thị trên máy chủ hoặc một URL HTTPS.')
+      setError('Nhập URL máy chủ API, ví dụ https://school-app-control-api.ten-tai-khoan.workers.dev hoặc địa chỉ LAN dạng 192.168.x.x.')
       return
     }
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
     const privateLan = isPrivateIpv4(parsed.hostname)
     if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && (local || privateLan))) {
-      setError('Máy chủ dùng HTTP phải là máy trong mạng LAN riêng.')
+      setError('Máy chủ trên Internet phải dùng HTTPS; HTTP chỉ chấp nhận cho localhost hoặc IP LAN riêng.')
       return
     }
     setCheckingServer(true)
@@ -415,8 +419,8 @@ function AuthScreen({ initialError, onSuccess }: { initialError: string; onSucce
       setServerOnline(true)
     } catch (cause) {
       const detail = local || parsed.hostname.startsWith('127.')
-        ? 'Địa chỉ này trỏ về chính máy đang mở ứng dụng. Trên máy trạm, hãy nhập địa chỉ LAN hiển thị trên máy chủ.'
-        : `Chưa kết nối được tới ${parsed.origin}. Kiểm tra cửa sổ server đang chạy và địa chỉ đã nhập.`
+        ? 'Địa chỉ này trỏ về chính máy đang mở ứng dụng. Trên máy trạm, hãy nhập địa chỉ máy chủ trung tâm (Cloudflare Workers hoặc máy chủ LAN).'
+        : `Chưa kết nối được tới ${parsed.origin}. Kiểm tra kết nối Internet, backend đang chạy và địa chỉ đã nhập.`
       const serverMessage = cause instanceof Error && !(cause instanceof TypeError) && cause.name !== 'TimeoutError'
         ? ` ${cause.message}` : ''
       setError(detail + serverMessage)
@@ -434,7 +438,7 @@ function AuthScreen({ initialError, onSuccess }: { initialError: string; onSucce
     } catch (cause) {
       setServerOnline(false)
       const message = typeof cause === 'string' ? cause : cause instanceof Error ? cause.message : 'Không tìm thấy máy chủ trong mạng LAN.'
-      setError(`${message} Bạn có thể nhập địa chỉ LAN hiển thị trong cửa sổ máy chủ rồi bấm Kiểm tra.`)
+      setError(`${message} Nếu dùng backend online, hãy nhập URL HTTPS của máy chủ rồi bấm Kiểm tra.`)
     } finally { setDiscovering(false) }
   }
 
@@ -480,11 +484,11 @@ function AuthScreen({ initialError, onSuccess }: { initialError: string; onSucce
       <div className="server-config">
         <label htmlFor="server-url">Địa chỉ API trung tâm</label>
         <div>
-          <input id="server-url" value={serverBase} disabled={checkingServer || discovering || busy} onChange={event => { setServerBase(event.target.value); setServerOnline(false) }} placeholder="http://192.168.1.20:8787" />
+          <input id="server-url" value={serverBase} disabled={checkingServer || discovering || busy} onChange={event => { setServerBase(event.target.value); setServerOnline(false) }} placeholder="https://school-app-control-api.ten-tai-khoan.workers.dev" />
           <button type="button" className="btn secondary" disabled={checkingServer || discovering || busy} onClick={() => void checkServer()}>{checkingServer ? 'Đang kiểm tra…' : 'Kiểm tra'}</button>
         </div>
-        <div className="server-discovery"><button type="button" className="text-link" disabled={checkingServer || discovering || busy} onClick={() => void discoverServer()}>{discovering ? 'Đang tìm máy chủ trong LAN…' : 'Tự tìm máy chủ trong LAN'}</button></div>
-        <small>Trên máy trạm, nhập địa chỉ LAN hiển thị trên máy chủ. Dùng HTTPS khi kết nối từ xa.</small>
+        {desktopAvailable && <div className="server-discovery"><button type="button" className="text-link" disabled={checkingServer || discovering || busy} onClick={() => void discoverServer()}>{discovering ? 'Đang tìm máy chủ trong LAN…' : 'Tự tìm máy chủ trong LAN (dự phòng)'}</button></div>}
+        <small>{configuredServerBase() ? 'Địa chỉ mặc định lấy từ VITE_API_BASE_URL. ' : ''}Nhập URL HTTPS của backend dùng chung (Cloudflare Workers) hoặc địa chỉ LAN khi chạy nội bộ.</small>
       </div>
       <div className="auth-heading"><h1>{mode === 'login' ? 'Đăng nhập' : mode === 'register' ? 'Tạo tài khoản giáo viên' : 'Đăng nhập học sinh'}</h1><p>{mode === 'student' ? 'Học sinh dùng mã đăng nhập do giáo viên cấp. Không tạo tên đăng nhập và mật khẩu ở đây.' : mode === 'login' ? 'Đăng nhập để tiếp tục đến hệ thống quản lý.' : 'Tài khoản đăng ký ở đây có quyền Giáo viên và truy cập các kênh quản lý.'}</p></div>
       <div className="auth-tabs"><button disabled={busy} className={mode === 'login' ? 'selected' : ''} onClick={() => { setMode('login'); setRemember(false); setError('') }}>Đăng nhập</button><button disabled={busy} className={mode === 'register' ? 'selected' : ''} onClick={() => { setMode('register'); setRemember(false); setError('') }}>Đăng ký giáo viên</button><button disabled={busy} className={mode === 'student' ? 'selected' : ''} onClick={() => { setMode('student'); setRemember(true); setError('') }}>Đăng nhập học sinh</button></div>

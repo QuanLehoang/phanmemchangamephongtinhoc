@@ -6,8 +6,6 @@ use sha2::{Digest, Sha256};
 use std::{collections::{HashMap, HashSet}, env, fs, io::Read, path::{Path, PathBuf}, process::Command, thread, time::{Duration, Instant, SystemTime}};
 use uuid::Uuid;
 
-#[derive(Deserialize)]
-struct Config { api_base: String, token: String }
 #[derive(Serialize, Deserialize)]
 struct DownloadReport { id: String, file_name: String, original_path: String, quarantine_path: String, size_bytes: i64, sha256: String, detected_at: DateTime<Utc>, scan_status: String, scan_detail: Option<String> }
 #[derive(Deserialize)]
@@ -31,10 +29,8 @@ struct SeenFile { size: u64, modified: Option<SystemTime>, stable_scans: u8 }
 
 fn main() -> Result<()> {
     let config_path = env::var_os("SAC_AGENT_CONFIG").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData\THCSKL\Agent\agent.json"));
-    let config: Config = serde_json::from_slice(&fs::read(&config_path).with_context(|| format!("Không đọc được cấu hình agent: {}", config_path.display()))?)?;
-    if config.token.len() < 32 { bail!("Agent token is invalid"); }
-    let base = config.api_base.trim_end_matches('/').to_string();
-    if !api_base_allowed(&base) { bail!("API phải dùng HTTPS hoặc máy chủ IPv4 riêng trong mạng LAN trường"); }
+    let config = sac_agent::load_runtime_config(config_path.clone(), "Agent token is invalid")?;
+    let base = config.api_base.clone();
     let client = Client::builder().timeout(Duration::from_secs(20)).build()?;
     let quarantine = env::var_os("SAC_QUARANTINE_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData\THCSKL\Quarantine"));
     let manifests = quarantine.join("requests");
@@ -61,14 +57,6 @@ fn main() -> Result<()> {
         }
         thread::sleep(Duration::from_secs(2));
     }
-}
-
-fn api_base_allowed(value:&str)->bool{
-    let Ok(url)=reqwest::Url::parse(value) else{return false};
-    if url.scheme()=="https"{return true}
-    if url.scheme()!="http"{return false}
-    let Some(host)=url.host_str() else{return false};
-    host.eq_ignore_ascii_case("localhost")||host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip|ip.is_private()||ip.is_loopback())
 }
 
 fn api(client: &Client, base: &str, token: &str, path: &str) -> reqwest::blocking::RequestBuilder {

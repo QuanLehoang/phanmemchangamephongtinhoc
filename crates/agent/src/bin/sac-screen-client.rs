@@ -1,13 +1,11 @@
 
 #![windows_subsystem = "windows"]
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use std::{env, fs, path::PathBuf, process::Command, thread, time::Duration};
 
-#[derive(Deserialize)]
-struct Config { api_base: String, token: String }
 #[derive(Deserialize)]
 struct ScreenSession { id: String, mode: String, status: String, teacher: String }
 #[derive(Serialize)]
@@ -21,10 +19,8 @@ fn main() -> Result<()> {
     let config_path = env::args_os().skip(1).next().map(PathBuf::from)
         .or_else(|| env::var_os("SAC_SCREEN_CONFIG").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData\THCSKL\ScreenClient\screen.json"));
-    let config: Config = serde_json::from_slice(&fs::read(&config_path).with_context(||format!("Không đọc được cấu hình chia sẻ: {}",config_path.display()))?)?;
-    if config.token.len() < 32 { bail!("Mã chia sẻ màn hình không hợp lệ"); }
-    let base = config.api_base.trim_end_matches('/').to_string();
-    if !api_base_allowed(&base) { bail!("API phải dùng HTTPS hoặc máy chủ IPv4 riêng trong mạng LAN trường"); }
+    let config = sac_agent::load_runtime_config(config_path.clone(), "Mã chia sẻ màn hình không hợp lệ")?;
+    let base = config.api_base.clone();
     let client = Client::builder().timeout(Duration::from_secs(8)).build()?;
     let jpeg_path = env::temp_dir().join(format!("thcskl-screen-{}.jpg",std::process::id()));
     loop {
@@ -48,14 +44,6 @@ fn main() -> Result<()> {
         }
         thread::sleep(Duration::from_millis(900));
     }
-}
-
-fn api_base_allowed(value:&str)->bool{
-    let Ok(url)=reqwest::Url::parse(value) else{return false};
-    if url.scheme()=="https"{return true}
-    if url.scheme()!="http"{return false}
-    let Some(host)=url.host_str() else{return false};
-    host.eq_ignore_ascii_case("localhost")||host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip|ip.is_private()||ip.is_loopback())
 }
 
 fn ask_consent(teacher:&str,mode:&str)->Result<bool>{

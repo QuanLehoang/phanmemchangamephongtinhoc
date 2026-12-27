@@ -72,8 +72,11 @@ const tokenKey = 'sac.session.token'
 const userKey = 'sac.session.user'
 const serverKey = 'sac.server.base'
 
+export function configuredServerBase() {
+  return (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '')
+}
 export function getServerBase() {
-  return (localStorage.getItem(serverKey) || import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+  return (localStorage.getItem(serverKey) || configuredServerBase()).replace(/\/$/, '')
 }
 export function saveServerBase(value: string) {
   const base = value.trim().replace(/\/$/, '')
@@ -102,7 +105,7 @@ export function clearAuth() {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getAuthToken()
   const base=getServerBase()
-  if(!base) throw new Error('Chưa tìm thấy máy chủ trung tâm trong mạng LAN.')
+  if(!base) throw new Error('Chưa cấu hình địa chỉ máy chủ API. Đặt VITE_API_BASE_URL hoặc nhập địa chỉ máy chủ ở màn hình đăng nhập.')
   const response = await fetch(`${base}/api${path}`, {
     ...init,
     headers: {

@@ -14,6 +14,12 @@ Agent kiểm kê phần mềm khi khởi động và báo game phát hiện đư
 - Node.js 20+ / npm
 - MSVC Build Tools với C++ workload để build Windows
 
+## Kiến trúc Web + App + Backend online
+
+- **Web** (máy giáo viên): giao diện React gọi backend qua `VITE_API_BASE_URL` (xem `.env.example`). Khi biến này được đặt, màn hình đăng nhập dùng sẵn URL đó; nút dò LAN chỉ còn là dự phòng trong bản desktop Tauri.
+- **App** (máy học sinh): `sac-agent.exe` và `sac-screen-client.exe` đọc `api_base` từ `agent.json` / `screen.json`; đặt biến môi trường `SAC_API_BASE` để trỏ tạm sang backend khác khi test liên thông. URL trên Internet bắt buộc HTTPS.
+- **Backend**: `sac-server` (Axum + SQLite, local/LAN) hoặc `workers/` (Cloudflare Workers + D1, dùng chung `migrations/`). Hợp đồng API dùng chung cho cả hai nằm ở [docs/API_CONTRACT.md](docs/API_CONTRACT.md); hướng dẫn triển khai Worker ở [workers/README.md](workers/README.md).
+
 ## Chạy trong môi trường phát triển
 
 Terminal 1, từ thư mục gốc:
@@ -31,9 +37,23 @@ npm install
 npm run dev
 ```
 
-Mở URL Vite hiển thị trong terminal. Màn hình đăng nhập mặc định gọi API ở `127.0.0.1:8787`. Bản desktop phát triển chạy bằng `npm run tauri dev`; tạo EXE trực tiếp bằng `npm run tauri build -- --no-bundle` (cần WebView2 và MSVC).
+Mở URL Vite hiển thị trong terminal. Màn hình đăng nhập mặc định gọi API ở `127.0.0.1:8787`, hoặc URL trong `.env` (`VITE_API_BASE_URL`). Bản desktop phát triển chạy bằng `npm run tauri dev`; tạo EXE trực tiếp bằng `npm run tauri build -- --no-bundle` (cần WebView2 và MSVC).
+
+Backend Cloudflare Workers + D1 (thay cho `sac-server` khi cần chạy online):
+
+```powershell
+cd workers
+npm install
+npm run db:migrate:local
+npm run set-password -- --username thcskl --password "<mật khẩu ≥ 12 ký tự>" --local
+npm run dev
+```
+
+Xem [workers/README.md](workers/README.md) để triển khai lên Cloudflare và chạy `npm run smoke` kiểm tra toàn bộ hợp đồng API.
 
 ## API
+
+Hợp đồng đầy đủ (mã lỗi, phân quyền, payload, khác biệt giữa hai backend): [docs/API_CONTRACT.md](docs/API_CONTRACT.md).
 
 - `GET /api/health` — kiểm tra API
 - `POST /api/auth/login` — đăng nhập, trả session token
