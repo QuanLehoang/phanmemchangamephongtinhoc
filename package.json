@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "deploy:web": "npm run build && npx wrangler@4 pages deploy dist/ui --project-name=school-app-control-web --branch=main",
+    "deploy:web": "npm run build && npx wrangler@4 pages deploy dist/ui --project-name=quanlihongmaythcskl --branch=main",
     "tauri": "tauri"
   },
   "dependencies": {
