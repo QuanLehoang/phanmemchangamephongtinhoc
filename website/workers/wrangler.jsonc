@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "school-app-control-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-27",
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sac-db",
+      "database_id": "2e9faf53-d808-426f-91b3-4d810a271b27",
+      "migrations_dir": "../migrations"
+    }
+  ],
+  "vars": {
+    "CORS_ORIGINS": "https://quanlihongmaythcskl.pages.dev,http://localhost:5173"
+  },
+  "dev": {
+    "port": 8787
+  }
+}
