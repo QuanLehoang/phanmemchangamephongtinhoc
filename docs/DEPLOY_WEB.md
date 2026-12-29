@@ -96,14 +96,14 @@ Rồi `npm run deploy` lại (hoặc push để Actions chạy). Có thể liệ
 
 ## 4. Trỏ App máy học sinh vào backend chung
 
-Giữ nguyên app Rust của máy học sinh, chỉ đổi đích:
+Giữ nguyên app Rust của máy học sinh, chỉ đổi đích — dùng script có sẵn để cài 1 lệnh/máy:
 
 ```powershell
-# khi cài agent (deploy/windows/install-agent.ps1)
-.\install-agent.ps1 -ApiBase https://school-app-control-api.<tài-khoản>.workers.dev
+# bộ cài release\THCSKL-Windows trên USB, PowerShell Run as administrator
+.\enroll-online.ps1 -ApiBase https://school-app-control-api.<tài-khoản>.workers.dev -RoomCode '<mã phòng 10 số>' -Username thcskl
 ```
 
-hoặc sửa `api_base` trong `agent.json` / `screen.json`, hoặc tạm thời `SAC_API_BASE=<URL_API>` khi test liên thông. **URL Internet bắt buộc HTTPS.**
+Script đăng ký máy vào phòng theo mã (web → phòng máy → "Mã tham gia phòng"), nhận token rồi cài Agent + Screen Client; in mã máy trạm cho học sinh đăng nhập. Cách tay: `install-agent.ps1 -ApiBase <URL> -AgentToken <token> -ScreenToken <token>` với token từ `POST /api/devices/setup`, hoặc tạm thời `SAC_API_BASE=<URL_API>` khi test. **URL Internet bắt buộc HTTPS.**
 
 Lưu ý: không có UDP discovery 8788 trên Internet — máy học sinh chỉ cần `api_base` (bỏ bước dò LAN).
 

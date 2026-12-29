@@ -48,6 +48,27 @@ Giáo viên chỉ có thể cho phép file sau khi Defender báo sạch. Nếu D
 
 HTTPS reverse proxy/chứng chỉ DNS chưa được tự cài bởi script này. Hãy cấu hình chúng trước khi cho phép truy cập từ Internet hoặc mạng không tin cậy.
 
+## 4b. Cài máy trạm vào backend online (Cloudflare Workers)
+
+Khi dùng backend online thay cho máy chủ trường, **không cần** `sac-server.exe`, `install-server.ps1` hay UDP discovery — chỉ cần bộ cài máy trạm và URL API HTTPS. Xem [docs/DEPLOY_WEB.md](../../docs/DEPLOY_WEB.md) để deploy backend online.
+
+1. Trên web (quản trị viên): tạo phòng máy và xem **mã phòng 10 chữ số** (nút "Mã tham gia phòng").
+2. Chép thư mục bộ cài (`release\THCSKL-Windows`) vào USB hoặc share mạng, mở PowerShell **Run as administrator** tại đó rồi chạy:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\enroll-online.ps1 `
+  -ApiBase 'https://school-app-control-api.lehoangquan19082012.workers.dev' `
+  -RoomCode '0123456789' -Username 'thcskl'
+```
+
+Script tự đăng nhập, đăng ký máy vào phòng theo mã (máy trùng hostname được gán lại phòng cũ), nhận token và gọi `install-agent.ps1` cài Agent + Screen Client. In ra **mã máy trạm** để học sinh dùng khi Đăng nhập học sinh. Máy chuyển `Online` trên web trong vòng 2 phút.
+
+- `-Hostname` mặc định là tên máy Windows hiện tại — để nguyên cho khớp với web.
+- Thêm `-SkipGameBlocking` nếu chưa muốn áp AppLocker game.
+- Cài lại/đổi máy chủ: chạy lại chính lệnh trên (token được cấp mới).
+
+Nếu thích cài từng bước bằng tay: trên web mở chi tiết máy → **Cấp mã máy trạm** → đổi mã lấy token bằng `POST /api/devices/setup`, rồi chạy `install-agent.ps1 -ApiBase <URL> -AgentToken <token> -ScreenToken <token> -BinaryPath .\sac-agent.exe`.
+
 ## 5. Giới hạn hoạt động
 
 API tự khởi động lại sau khi máy chủ khởi động lại, nhưng máy chủ phải được cấp điện và kết nối mạng. Khi mất điện hoặc tắt máy, ứng dụng client tạm thời không kết nối được; database vẫn lưu trên ổ đĩa. Nên có UPS và lịch sao lưu database riêng ở nơi an toàn.
