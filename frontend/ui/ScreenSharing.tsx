@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Camera, CircleStop, Expand, Monitor, MousePointer2, ShieldCheck, Wifi, WifiOff } from 'lucide-react'
 import { api, type Computer, type Room, type ScreenSession } from '../api'
 import './screens.css'
+import { GlassDialog } from './GlassDialog'
 
 export function ScreenSharingView({ computers, rooms }: { computers: Computer[]; rooms: Room[] }) {
   const [sessions, setSessions] = useState<ScreenSession[]>([])
@@ -82,12 +83,12 @@ function ScreenViewer({ computer, session, onClose, onStop }: { computer: Comput
     const y = Math.max(0,Math.min(10000,Math.round((event.clientY-rect.top-offsetY)/shownHeight*10000)))
     send({kind:'move',x,y})
   }
-  return <div className="modal-backdrop screen-modal-backdrop" onMouseDown={e => {if(e.target===e.currentTarget)onClose()}}><section className="screen-modal">
+  return <GlassDialog className="screen-modal-backdrop" title={`Màn hình ${computer.hostname}`} onClose={onClose}><section className="screen-modal">
     <header><div><span className="eyebrow">{computer.room || 'CHƯA PHÂN PHÒNG'}</span><h2>{computer.hostname}</h2><p>{session?.status === 'pending' ? 'Đang chờ học sinh chấp thuận trên máy.' : control ? 'Điều khiển được cấp quyền; thao tác được gửi khi học sinh đồng ý.' : session?.status === 'active' ? 'Đang xem màn hình theo phiên được chấp thuận.' : 'Chưa có phiên chia sẻ.'}</p></div><button className="btn secondary" onClick={onClose}><Expand size={15}/> Thu nhỏ</button></header>
     {session?.status === 'active' ? <div className={`screen-viewer-image ${control?'remote-control-enabled':''}`} onMouseMove={pointer} onClick={() => { if(control)send({kind:'click',button:'left'}) }} onContextMenu={e => {if(control){e.preventDefault();send({kind:'click',button:'right'})}}} onWheel={e => {if(control){e.preventDefault();send({kind:'scroll',delta:-Math.sign(e.deltaY)*120})}}}>
       <ScreenImage computerId={computer.id} alt={`Màn hình đang phát từ ${computer.hostname}`} />
     </div> : <div className="screen-viewer-wait"><Monitor size={40}/><b>{session?.status === 'pending' ? 'Chờ học sinh chấp thuận yêu cầu' : 'Chưa bắt đầu chia sẻ màn hình'}</b><span>Yêu cầu chia sẻ sẽ hiển thị trên máy học sinh để xác nhận.</span></div>}
     {control && <div className="screen-key-controls"><span>Nhấn vào ảnh để gửi thao tác chuột</span>{['ENTER','ESC','TAB','SPACE','UP','DOWN','LEFT','RIGHT','BACKSPACE'].map(key=><button className="btn secondary compact" key={key} onClick={()=>send({kind:'key',key})}>{key}</button>)}</div>}
     <footer>{session && <span>Mã phiên {session.id.slice(0,8)} · hết hạn {new Date(session.expires_at).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit'})}</span>}{session && <button className="btn danger compact" onClick={() => void onStop(session)}><CircleStop size={14}/> Kết thúc phiên</button>}</footer>
-  </section></div>
+  </section></GlassDialog>
 }

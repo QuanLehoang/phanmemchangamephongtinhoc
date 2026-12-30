@@ -21,6 +21,7 @@ try {
   Copy-Item (Join-Path $PSScriptRoot 'start-server-lan.ps1') $package -Force
   Copy-Item (Join-Path $PSScriptRoot 'start-server-lan.cmd') $package -Force
   Copy-Item (Join-Path $PSScriptRoot 'install-agent.ps1') $package -Force
+  Copy-Item (Join-Path $PSScriptRoot 'enroll-online.ps1') $package -Force
   Copy-Item (Join-Path $PSScriptRoot 'apply-game-blocking.ps1') $package -Force
   Copy-Item (Join-Path $PSScriptRoot 'remove-game-blocking.ps1') $package -Force
   Copy-Item (Join-Path $PSScriptRoot 'game-blocklist.json') $package -Force

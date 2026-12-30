@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { AlertTriangle, AppWindow, Check, Clock3, Gamepad2, Plus, Search, ShieldAlert, ShieldCheck, Trash2, X } from 'lucide-react'
 import type { ApplicationPolicy, ApplicationPolicyInput, ApplicationRequest, Computer, DetectedGame, DeviceEvent, InstalledApplication, Room } from '../api'
+import { GlassDialog } from './GlassDialog'
 
 function Heading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }) {
   return <div className="page-head"><div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>{action}</div>
@@ -81,7 +82,8 @@ function PolicyModal({ initial, rooms, computers, onClose, onSave, onlyBlocked }
   const [scopeType, setScopeType] = useState<'school' | 'room' | 'computer'>(initial?.scope_type || 'school'); const [scopeValue, setScopeValue] = useState(initial?.scope_value || '')
   const [reason, setReason] = useState(initial?.reason || ''); const [enabled, setEnabled] = useState(initial?.enabled ?? true); const [busy, setBusy] = useState(false); const [error, setError] = useState('')
   const submit = async (e: React.FormEvent) => { e.preventDefault(); setBusy(true); setError(''); try { await onSave(initial?.id || null, { name: name.trim(), app_name: appName.trim() || null, app_version: appVersion.trim() || null, publisher: publisher.trim() || null, sha256: sha256.trim() || null, effect, mode, scope_type: scopeType, scope_value: scopeType === 'school' ? null : scopeValue, enabled, reason: reason.trim() || null }); onClose() } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không lưu được quy tắc') } finally { setBusy(false) } }
-  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><section className="modal app-policy-modal"><div className="modal-head"><div><div className="modal-icon"><ShieldCheck /></div><h2>{initial ? 'Sửa quy tắc' : 'Thêm quy tắc ứng dụng'}</h2><p>Phạm vi và điều kiện khớp chính xác được đồng bộ với agent.</p></div><button className="icon-btn" onClick={onClose} aria-label="Đóng"><X /></button></div>
+  const title = initial ? 'Sửa quy tắc' : 'Thêm quy tắc ứng dụng'
+  return <GlassDialog title={title} onClose={onClose}><section className="modal app-policy-modal"><div className="modal-head"><div><div className="modal-icon"><ShieldCheck /></div><h2>{title}</h2><p>Phạm vi và điều kiện khớp chính xác được đồng bộ với agent.</p></div><button type="button" className="icon-btn" onClick={onClose} aria-label="Đóng" title="Đóng"><X /></button></div>
     <form onSubmit={e => void submit(e)} className="app-form-grid">
       <label>Tên quy tắc <span>*</span><input required maxLength={255} value={name} onChange={e => setName(e.target.value)} placeholder="VD: Chặn trò chơi" /></label>
       <label>Ứng dụng<input maxLength={255} value={appName} onChange={e => setAppName(e.target.value)} placeholder="Tên hiển thị trong Windows" /></label>
@@ -97,7 +99,7 @@ function PolicyModal({ initial, rooms, computers, onClose, onSave, onlyBlocked }
       {error && <div className="form-error app-form-wide">{error}</div>}
       <div className="modal-actions app-form-wide"><button className="btn secondary" type="button" onClick={onClose}>Hủy</button><button className="btn primary" disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu quy tắc'}</button></div>
     </form>
-  </section></div>
+  </section></GlassDialog>
 }
 
 export function SecurityAlertsView({ events, isAdmin, onAcknowledge }: { events: DeviceEvent[]; isAdmin: boolean; onAcknowledge: (event: DeviceEvent) => Promise<void> }) {

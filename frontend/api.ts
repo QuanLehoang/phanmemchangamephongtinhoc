@@ -1,3 +1,12 @@
+import schoolApiOrigin from './school-api-origin.txt?raw'
+
+export const schoolApiBase = schoolApiOrigin.trim()
+const schoolWebBase = 'https://quanlihongmaythcskl.pages.dev'
+
+export function resolveServerOrigin(origin: string) {
+  return origin === schoolWebBase ? schoolApiBase : origin
+}
+
 export type Computer = {
   id: string
   hostname: string
@@ -73,7 +82,8 @@ const userKey = 'sac.session.user'
 const serverKey = 'sac.server.base'
 
 export function configuredServerBase() {
-  return (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '')
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/$/, '')
+  return resolveServerOrigin(configured || (window.__TAURI__?.core?.invoke ? schoolApiBase : ''))
 }
 export function getServerBase() {
   return (localStorage.getItem(serverKey) || configuredServerBase()).replace(/\/$/, '')
@@ -102,18 +112,34 @@ export function clearAuth() {
   }
 }
 
+async function fetchApi(base: string, path: string, init?: RequestInit, token?: string | null) {
+  if (base === schoolApiBase && window.__TAURI__?.core?.invoke) {
+    const result = await desktopInvoke<ArrayBuffer | number[]>('request_school_api', {
+      path,
+      method: init?.method ?? 'GET',
+      token: token || null,
+      body: typeof init?.body === 'string' ? init.body : null,
+    })
+    const bytes = new Uint8Array(result as ArrayBuffer)
+    if (bytes.byteLength < 2) throw new Error('Phản hồi API trung tâm không hợp lệ.')
+    const status = new DataView(bytes.buffer, bytes.byteOffset).getUint16(0)
+    const type = path.endsWith('/frame') && status === 200 ? 'image/jpeg' : 'application/json'
+    return new Response(bytes.byteLength === 2 ? null : bytes.slice(2), {
+      status,
+      headers: { 'content-type': type },
+    })
+  }
+  const headers = new Headers(init?.headers)
+  if (typeof init?.body === 'string') headers.set('content-type', 'application/json')
+  if (token) headers.set('authorization', `Bearer ${token}`)
+  return fetch(`${base}${path}`, { ...init, headers })
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getAuthToken()
   const base=getServerBase()
   if(!base) throw new Error('Chưa cấu hình địa chỉ máy chủ API. Đặt VITE_API_BASE_URL hoặc nhập địa chỉ máy chủ ở màn hình đăng nhập.')
-  const response = await fetch(`${base}/api${path}`, {
-    ...init,
-    headers: {
-      'content-type': 'application/json',
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...init?.headers,
-    },
-  })
+  const response = await fetchApi(base, `/api${path}`, init, token)
 
   if (!response.ok) {
     const body = await response.json().catch(() => ({}))
@@ -138,7 +164,7 @@ export const api = {
   installStudentAgent: (apiBase: string, agentToken: string, screenToken: string) => desktopInvoke<void>('install_student_agent', { apiBase, agentToken, screenToken }),
   health: async (base = getServerBase()) => {
     if (!base) throw new Error('Chưa nhập địa chỉ API trung tâm.')
-    const response = await fetch(`${base}/api/health`, {
+    const response = await fetchApi(base, '/api/health', {
       cache: 'no-store',
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
@@ -180,7 +206,7 @@ export const api = {
   createScreenSession: (computer_id: string, mode: 'view' | 'control') => request<ScreenSession>('/screens/sessions', { method: 'POST', body: JSON.stringify({ computer_id, mode }) }),
   endScreenSession: (id: string) => request<void>(`/screens/sessions/${id}`, { method: 'DELETE' }),
   screenFrame: async (computerId: string) => {
-    const response = await fetch(`${getServerBase()}/api/screens/${encodeURIComponent(computerId)}/frame`, { headers: { authorization: `Bearer ${getAuthToken() || ''}` }, cache: 'no-store' })
+    const response = await fetchApi(getServerBase(), `/api/screens/${encodeURIComponent(computerId)}/frame`, { cache: 'no-store' }, getAuthToken())
     if (!response.ok) throw new Error(`Không nhận được ảnh màn hình (${response.status})`)
     return URL.createObjectURL(await response.blob())
   },

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod school_api;
+
 use std::{env, fs, net::{Ipv4Addr, UdpSocket}, path::PathBuf, process::Command, time::{Duration, Instant}};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -145,7 +147,7 @@ fn is_private_ip(ip:std::net::IpAddr)->bool{match ip{std::net::IpAddr::V4(value)
 
 fn main(){
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![machine_hostname, startup_enabled, set_startup_enabled, discover_central_server,check_agent_installer,install_student_agent])
+        .invoke_handler(tauri::generate_handler![machine_hostname, startup_enabled, set_startup_enabled, discover_central_server,check_agent_installer,install_student_agent,school_api::request_school_api])
         .run(tauri::generate_context!())
         .expect("failed to run School App Control desktop app");
 }

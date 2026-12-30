@@ -6,10 +6,11 @@ import {
   LayoutDashboard, ListFilter, Menu, Monitor, MoreHorizontal, Plus, RefreshCw,
   Search, ShieldAlert, ShieldCheck, Trash2, Users, Wifi, WifiOff, X, ClipboardCheck,
 } from 'lucide-react'
-import { api, clearAuth, configuredServerBase, getAuthToken, getCachedUser, getServerBase, saveAuth, saveServerBase, type ApplicationPolicy, type ApplicationPolicyInput, type ApplicationRequest, type AuthSession, type AuthUser, type Computer as Pc, type Dashboard, type Room, type DownloadRequest as DownloadItem, type DeviceEnrollment, type DeviceEvent, type DetectedGame, type InstalledApplication, type StudentComputer } from '../api'
+import { api, clearAuth, configuredServerBase, getAuthToken, getCachedUser, getServerBase, resolveServerOrigin, saveAuth, saveServerBase, schoolApiBase, type ApplicationPolicy, type ApplicationPolicyInput, type ApplicationRequest, type AuthSession, type AuthUser, type Computer as Pc, type Dashboard, type Room, type DownloadRequest as DownloadItem, type DeviceEnrollment, type DeviceEvent, type DetectedGame, type InstalledApplication, type StudentComputer } from '../api'
 import { ApplicationPoliciesView, ApplicationRequestsView, ApplicationsView, DetectedGamesView, SecurityAlertsView, StudentGameAlertsView } from './ApplicationControl'
 import { ScreenSharingView } from './ScreenSharing'
 import { LessonReadinessView } from './LessonReadiness'
+import { GlassDialog } from './GlassDialog'
 
 type Page = 'Tổng quan' | 'Máy tính' | 'Phòng máy' | 'Màn hình lớp học' | 'Chuẩn bị tiết học' | 'Yêu cầu tải' | 'Nhật ký máy' | 'Ứng dụng' | 'Game đã phát hiện' | 'Chờ phê duyệt' | 'Danh sách chặn' | 'Cảnh báo bảo mật' | 'Chính sách'
 const pageItems = [
@@ -262,29 +263,34 @@ function App() {
   if (authLoading) return <div className="auth-loading"><div className="brand-mark"><Monitor size={21} /></div><b>{error || 'Đang xác thực phiên làm việc…'}</b><button type="button" className="btn secondary" onClick={() => void signOut()}>Đăng xuất khỏi thiết bị này</button></div>
   if (!user) return <AuthScreen initialError={error} onSuccess={acceptSession} />
   if (user.role === 'student') return <div className="student-shell">
-    <header className="student-topbar"><div className="student-brand"><img className="school-brand-logo" src={schoolLogo} alt="Logo THCS Kim Liên" /><div><b>THCS Kim Liên</b><small>{user.username}</small></div></div><div className="top-actions"><span className={`connection ${serverOnline ? '' : 'offline'}`}><i />{serverOnline ? 'Đang kết nối' : 'Mất kết nối'}</span><button className="btn secondary refresh-btn" onClick={() => void loadStudentAlerts()} disabled={loading}><RefreshCw size={15} className={loading ? 'spin' : ''} />{loading ? 'Đang tải' : 'Cập nhật'}</button><button className="btn secondary signout-btn" onClick={() => void signOut()}><LogOut size={15} />Đăng xuất</button></div></header>
+    <header className="student-topbar glass-surface"><div className="student-brand"><img className="school-brand-logo" src={schoolLogo} alt="Logo THCS Kim Liên" /><div><b>THCS Kim Liên</b><small>{user.username}</small></div></div><div className="top-actions"><span className={`connection ${serverOnline ? '' : 'offline'}`}><i />{serverOnline ? 'Đang kết nối' : 'Mất kết nối'}</span><button className="btn secondary refresh-btn" onClick={() => void loadStudentAlerts()} disabled={loading}><RefreshCw size={15} className={loading ? 'spin' : ''} />{loading ? 'Đang tải' : 'Cập nhật'}</button><button className="btn secondary signout-btn" onClick={() => void signOut()}><LogOut size={15} />Đăng xuất</button></div></header>
     <nav className="student-channel"><ShieldAlert size={17} /><span>Cảnh báo tải game</span></nav>
     <main className="student-content">{error && <div className="api-notice"><WifiOff size={18} /><div><b>Không tải được cảnh báo</b><span>{error}</span></div><button onClick={() => void loadStudentAlerts()} className="retry">Thử lại</button></div>}<StudentGameAlertsView events={studentAlerts} hostname={user.username} loading={loading} /></main>
   </div>
 
   return (
     <div className="shell">
-      <aside className={`sidebar ${mobileNavOpen ? 'open' : ''}`}>
+      <a className="skip-link" href="#workspace-content" onClick={() => setMobileNavOpen(false)}>Đến nội dung chính</a>
+      <aside id="workspace-navigation" className={`sidebar glass-surface ${mobileNavOpen ? 'open' : ''}`} onKeyDown={event => {
+        if (event.key === 'Escape' && mobileNavOpen) {
+          setMobileNavOpen(false)
+          document.getElementById('workspace-menu')?.focus()
+        }
+      }}>
         <div className="brand">
           <img className="school-brand-logo" src={schoolLogo} alt="Logo Trường THCS Kim Liên" />
-          <div><b>Hệ thống quản lí</b><small>PHÒNG MÁY THCSKL</small></div>
-          <button className="icon-btn mobile-close" onClick={() => setMobileNavOpen(false)} aria-label="Đóng menu"><X /></button>
+          <div><b>THCS Kim Liên</b><small>Quản lý phòng máy</small></div>
+          <button className="icon-btn mobile-close" onClick={() => { setMobileNavOpen(false); document.getElementById('workspace-menu')?.focus() }} aria-label="Đóng menu" title="Đóng menu"><X /></button>
         </div>
-        <div className="workspace"><div className="school-logo"><Monitor size={18} /></div><div><b>Hệ thống</b><small>Quản lý máy trạm</small></div></div>
-        <nav>
+        <nav aria-label="Điều hướng quản lý">
           <section><label>QUẢN LÝ</label>{pageItems.map(item => {
             const Icon = item.icon
-            return <button key={item.title} className={`nav-item ${page === item.title ? 'active' : ''}`} onClick={() => { setPage(item.title); setMobileNavOpen(false) }}>
+            return <button key={item.title} aria-current={page === item.title ? 'page' : undefined} className={`nav-item ${page === item.title ? 'active' : ''}`} onClick={() => { setPage(item.title); setMobileNavOpen(false); document.getElementById('workspace-content')?.focus() }}>
               <Icon size={17} /><span>{item.title}</span>
             </button>
           })}</section>
           <section><label>KIỂM SOÁT ỨNG DỤNG</label>{controlPageItems.map(({ title, icon: Icon }) =>
-            <button key={title} className={`nav-item ${page === title ? 'active' : ''}`} onClick={() => { setPage(title); setMobileNavOpen(false) }}>
+            <button key={title} aria-current={page === title ? 'page' : undefined} className={`nav-item ${page === title ? 'active' : ''}`} onClick={() => { setPage(title); setMobileNavOpen(false); document.getElementById('workspace-content')?.focus() }}>
               <Icon size={17} /><span>{title}</span>
             </button>)}</section>
         </nav>
@@ -297,9 +303,9 @@ function App() {
       </aside>
 
       <main className="main">
-        <header className="topbar">
-          <button className="icon-btn mobile-menu" onClick={() => setMobileNavOpen(true)} aria-label="Mở menu"><Menu /></button>
-          <div className="crumb"><b>{page}</b></div>
+        <header className="topbar glass-surface">
+          <button id="workspace-menu" className="icon-btn mobile-menu" aria-controls="workspace-navigation" aria-expanded={mobileNavOpen} onClick={() => { setMobileNavOpen(true); requestAnimationFrame(() => document.querySelector<HTMLElement>('.mobile-close')?.focus()) }} aria-label="Mở menu" title="Mở menu"><Menu /></button>
+          <div className="crumb"><span>Phòng máy</span><ChevronRight size={14} aria-hidden="true" /><b>{page}</b></div>
           <div className="top-actions">
             <span className={`connection ${serverOnline ? '' : 'offline'}`}><i />{serverOnline ? 'Đang kết nối API' : 'Mất kết nối API'}</span>
             <span className="last-updated">{lastUpdated ? `Cập nhật ${lastUpdated.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}` : ''}</span>
@@ -308,7 +314,7 @@ function App() {
           </div>
         </header>
 
-        <div className="content">
+        <div id="workspace-content" className="content" tabIndex={-1}>
           {error && <div className="api-notice"><WifiOff size={18} /><div><b>Không tải được dữ liệu từ API</b><span>{error}. Kiểm tra server rồi chọn “Đồng bộ” để thử lại.</span></div><button onClick={() => void loadData()} className="retry">Thử lại</button></div>}
           {page === 'Tổng quan' && <DashboardView
             dashboard={dashboard} rooms={rooms} computers={computers} loading={loading}
@@ -411,16 +417,17 @@ function AuthScreen({ initialError, onSuccess }: { initialError: string; onSucce
       setError('Máy chủ trên Internet phải dùng HTTPS; HTTP chỉ chấp nhận cho localhost hoặc IP LAN riêng.')
       return
     }
+    const origin = resolveServerOrigin(parsed.origin)
     setCheckingServer(true)
-    setServerBase(parsed.origin)
+    setServerBase(origin)
     try {
-      await api.health(parsed.origin)
-      saveServerBase(parsed.origin)
+      await api.health(origin)
+      saveServerBase(origin)
       setServerOnline(true)
     } catch (cause) {
       const detail = local || parsed.hostname.startsWith('127.')
         ? 'Địa chỉ này trỏ về chính máy đang mở ứng dụng. Trên máy trạm, hãy nhập địa chỉ máy chủ trung tâm (Cloudflare Workers hoặc máy chủ LAN).'
-        : `Chưa kết nối được tới ${parsed.origin}. Kiểm tra kết nối Internet, backend đang chạy và địa chỉ đã nhập.`
+        : `Chưa kết nối được tới ${origin}. Kiểm tra kết nối Internet, backend đang chạy và địa chỉ đã nhập.`
       const serverMessage = cause instanceof Error && !(cause instanceof TypeError) && cause.name !== 'TimeoutError'
         ? ` ${cause.message}` : ''
       setError(detail + serverMessage)
@@ -478,7 +485,7 @@ function AuthScreen({ initialError, onSuccess }: { initialError: string; onSucce
   }
 
   return <main className="auth-shell"><div className="auth-backdrop" />
-    <section className="auth-card">
+    <section className="auth-card glass-surface">
       <div className="auth-brand"><img className="school-auth-logo" src={schoolLogo} alt="Logo Trường THCS Kim Liên" /><div><b>Hệ thống quản lí phòng máy THCSKL</b><span>TRƯỜNG THCS KIM LIÊN</span></div></div>
       <div className={`auth-server ${serverOnline ? 'ready' : ''}`}><i />{serverOnline ? 'Máy chủ sẵn sàng' : 'Đang chờ kết nối máy chủ'}</div>
       <div className="server-config">
@@ -487,7 +494,10 @@ function AuthScreen({ initialError, onSuccess }: { initialError: string; onSucce
           <input id="server-url" value={serverBase} disabled={checkingServer || discovering || busy} onChange={event => { setServerBase(event.target.value); setServerOnline(false) }} placeholder="https://school-app-control-api.ten-tai-khoan.workers.dev" />
           <button type="button" className="btn secondary" disabled={checkingServer || discovering || busy} onClick={() => void checkServer()}>{checkingServer ? 'Đang kiểm tra…' : 'Kiểm tra'}</button>
         </div>
-        {desktopAvailable && <div className="server-discovery"><button type="button" className="text-link" disabled={checkingServer || discovering || busy} onClick={() => void discoverServer()}>{discovering ? 'Đang tìm máy chủ trong LAN…' : 'Tự tìm máy chủ trong LAN (dự phòng)'}</button></div>}
+        <div className="server-discovery">
+          {desktopAvailable && <button type="button" className="text-link" disabled={checkingServer || discovering || busy} onClick={() => void checkServer(schoolApiBase)}>Dùng máy chủ của trường</button>}
+          {desktopAvailable && <button type="button" className="text-link" disabled={checkingServer || discovering || busy} onClick={() => void discoverServer()}>{discovering ? 'Đang tìm máy chủ trong LAN…' : 'Tự tìm máy chủ trong LAN (dự phòng)'}</button>}
+        </div>
         <small>{configuredServerBase() ? 'Địa chỉ mặc định lấy từ VITE_API_BASE_URL. ' : ''}Nhập URL HTTPS của backend dùng chung (Cloudflare Workers) hoặc địa chỉ LAN khi chạy nội bộ.</small>
       </div>
       <div className="auth-heading"><h1>{mode === 'login' ? 'Đăng nhập' : mode === 'register' ? 'Tạo tài khoản giáo viên' : 'Đăng nhập học sinh'}</h1><p>{mode === 'student' ? 'Học sinh dùng mã đăng nhập do giáo viên cấp. Không tạo tên đăng nhập và mật khẩu ở đây.' : mode === 'login' ? 'Đăng nhập để tiếp tục đến hệ thống quản lý.' : 'Tài khoản đăng ký ở đây có quyền Giáo viên và truy cập các kênh quản lý.'}</p></div>
@@ -868,8 +878,7 @@ function ComputerDetails({ computer, rooms, canManage, onClose, onDelete, onSave
 }
 
 function Modal({ title, description, onClose, children }: { title: string; description: string; onClose: () => void; children: React.ReactNode }) {
-  useEffect(() => { const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey) }, [onClose])
-  return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><section className="modal"><div className="modal-head"><div><div className="modal-icon"><Monitor /></div><h2>{title}</h2><p>{description}</p></div><button className="icon-btn" onClick={onClose} aria-label="Đóng"><X /></button></div>{children}</section></div>
+  return <GlassDialog title={title} onClose={onClose}><section className="modal"><div className="modal-head"><div><div className="modal-icon"><Monitor /></div><h2>{title}</h2><p>{description}</p></div><button type="button" className="icon-btn" onClick={onClose} aria-label="Đóng" title="Đóng"><X /></button></div>{children}</section></GlassDialog>
 }
 
 function activityLabel(action: string) {
