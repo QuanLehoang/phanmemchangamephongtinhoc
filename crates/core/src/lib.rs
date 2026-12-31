@@ -15,6 +15,122 @@ pub struct GameBlocklistEntry {
     pub applications: Vec<String>,
     pub executable_names: Vec<String>,
     pub installer_names: Vec<String>,
+    /// SHA-256 hex của tệp game — bằng chứng mạnh nhất (blocklist v2).
+    #[serde(default)]
+    pub sha256: Vec<String>,
+    /// Glob đường dẫn cài đặt, ví dụ `*\Roblox\Versions\*` (v2).
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// Chủ thể chữ ký số nhà phát hành (v2).
+    #[serde(default)]
+    pub signers: Vec<String>,
+    /// Tên tiến trình đang chạy (v2).
+    #[serde(default)]
+    pub process_names: Vec<String>,
+}
+
+/// Mức độ tin cậy khi khớp game — quyết định tự động chặn hay chỉ cảnh báo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatchStrength { Hash, Signer, Path, Process, InstallerName, Name }
+
+/// Bằng chứng về một tệp/tiến trình cần đối chiếu với danh mục game.
+#[derive(Debug, Clone, Default)]
+pub struct GameEvidence<'a> {
+    pub file_name: Option<&'a str>,
+    pub file_path: Option<&'a str>,
+    pub sha256: Option<&'a str>,
+    pub signer: Option<&'a str>,
+    pub process_name: Option<&'a str>,
+}
+
+pub struct GameMatch {
+    pub game: &'static GameBlocklistEntry,
+    pub strength: MatchStrength,
+}
+
+/// Chỉ bằng chứng mạnh (hash/chữ ký/đường dẫn/tiến trình) hoặc file cài đặt mới được
+/// tự động chặn. Khớp tên file thực thi alone → cảnh báo chờ duyệt, tránh báo nhầm
+/// khi đang chơi game (lỗi test Roblox trước đây).
+pub fn should_auto_block(strength: MatchStrength) -> bool {
+    strength != MatchStrength::Name
+}
+
+fn glob_matches(pattern: &str, path: &str) -> bool {
+    let pattern = pattern.to_ascii_lowercase();
+    let path = path.to_ascii_lowercase();
+    let regex_like: Vec<&str> = pattern.split('*').collect();
+    let mut cursor = 0usize;
+    for (index, part) in regex_like.iter().enumerate() {
+        if part.is_empty() { continue }
+        if index == 0 {
+            if !path.starts_with(part) { return false }
+            cursor = part.len();
+        } else if index == regex_like.len() - 1 {
+            return path[cursor..].ends_with(part);
+        } else {
+            match path[cursor..].find(part) {
+                Some(found) => cursor += found + part.len(),
+                None => return false,
+            }
+        }
+    }
+    !pattern.ends_with('*') || cursor <= path.len()
+}
+
+/// Khớp tệp/tiến trình với danh mục game theo 5 lớp bằng chứng, mạnh đến yếu:
+/// hash → chữ ký + tên → đường dẫn → tên tiến trình → tên file (yếu, chỉ cảnh báo).
+pub fn match_game_evidence(evidence: &GameEvidence<'_>) -> Option<GameMatch> {
+    let sha = evidence.sha256.unwrap_or_default().trim().to_ascii_lowercase();
+    let signer = evidence.signer.unwrap_or_default().trim().to_ascii_lowercase();
+    let path = evidence.file_path.unwrap_or_default().trim().replace('/', "\\").to_ascii_lowercase();
+    let leaf = evidence.file_name.unwrap_or_default().rsplit(['\\', '/']).next().unwrap_or_default().trim().to_ascii_lowercase();
+    // Tên tiến trình là bằng chứng riêng — KHÔNG fallback theo tên file (spec: chặn theo
+    // tên tiến trình thật, tránh báo nhầm khi đang chơi game).
+    let process = evidence.process_name.unwrap_or_default().trim().to_ascii_lowercase();
+
+    if !sha.is_empty() {
+        for game in game_blocklist().games.iter() {
+            if game.sha256.iter().any(|h| h.trim().eq_ignore_ascii_case(&sha)) {
+                return Some(GameMatch { game, strength: MatchStrength::Hash });
+            }
+        }
+    }
+    if !signer.is_empty() && !leaf.is_empty() {
+        for game in game_blocklist().games.iter() {
+            let signer_hit = game.signers.iter().any(|s| s.trim().eq_ignore_ascii_case(&signer));
+            let name_hit = game.executable_names.iter().chain(&game.installer_names).any(|n| n.eq_ignore_ascii_case(&leaf));
+            if signer_hit && name_hit {
+                return Some(GameMatch { game, strength: MatchStrength::Signer });
+            }
+        }
+    }
+    if !path.is_empty() {
+        for game in game_blocklist().games.iter() {
+            if game.paths.iter().any(|pattern| glob_matches(pattern, &path)) {
+                return Some(GameMatch { game, strength: MatchStrength::Path });
+            }
+        }
+    }
+    if !process.is_empty() {
+        for game in game_blocklist().games.iter() {
+            if game.process_names.iter().any(|n| n.eq_ignore_ascii_case(&process)) {
+                return Some(GameMatch { game, strength: MatchStrength::Process });
+            }
+        }
+    }
+    if !leaf.is_empty() {
+        for game in game_blocklist().games.iter() {
+            if game.installer_names.iter().any(|n| n.eq_ignore_ascii_case(&leaf)) {
+                return Some(GameMatch { game, strength: MatchStrength::InstallerName });
+            }
+        }
+        for game in game_blocklist().games.iter() {
+            if game.executable_names.iter().any(|n| n.eq_ignore_ascii_case(&leaf)) {
+                return Some(GameMatch { game, strength: MatchStrength::Name });
+            }
+        }
+    }
+    None
 }
 
 pub fn game_blocklist() -> &'static GameBlocklist {

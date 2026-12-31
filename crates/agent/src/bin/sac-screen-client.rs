@@ -42,7 +42,8 @@ fn main() -> Result<()> {
             Ok(response) => eprintln!("screen session API returned {}",response.status()),
             Err(error) => eprintln!("screen session poll: {error}"),
         }
-        thread::sleep(Duration::from_millis(900));
+        // ~2 khung hình/giây khi có phiên active (trước đây 900ms ≈ 1 FPS).
+        thread::sleep(Duration::from_millis(450));
     }
 }
 

@@ -67,6 +67,27 @@ Phân quyền session: `admin` và `teacher` đều gọi được các API "qu�
 
 Kiểu `Computer`: `{ id, hostname, ip_address, windows_user, operating_system, cpu, memory_gb, disk_gb, room, status: "online"|"offline", last_seen, last_inventory_at, policy_status: "compliant"|"violation"|"not_assigned" }`.
 
+### 4b. Lệnh từ xa & thư mục (remote tasks)
+
+Giáo viên/Admin tạo task; Agent kéo task đang chờ (`GET /api/agent/tasks`), thực thi rồi báo kết quả (`POST /api/agent/tasks/{id}/result`). Mọi task ghi `activity_log`.
+
+| Actor | Method | Path | Ghi chú |
+|---|---|---|---|
+| Giáo viên/Admin | POST | `/api/computers/{id}/tasks` | `{ kind: "command"\|"list_dir", payload: { command } \| { path } }` → `201 RemoteTask` (tối đa 10 task chờ/máy) |
+| Giáo viên/Admin | GET | `/api/computers/{id}/tasks?limit=50` | Danh sách task + kết quả (mới nhất trước) |
+| Giáo viên/Admin | DELETE | `/api/computers/{id}/tasks/{task_id}` | `204` — chỉ hủy task `pending` |
+| Agent | GET | `/api/agent/tasks` | Tối đa 5 task `pending` của máy mình (chuyển `running`) |
+| Agent | POST | `/api/agent/tasks/{id}/result` | `{ status: "done"\|"failed"\|"denied", result, exit_code }` → `204` |
+
+Kiểu `RemoteTask`: `{ id, computer_id, kind, payload, status, result, exit_code, created_by, created_at, completed_at }`. `kind="command"` chạy PowerShell (stdout/stderr ≤ 20.000 ký tự); `kind="list_dir"` trả `{ path, entries: [{ name, is_dir, size_bytes }] }` (tối đa 500 mục, thư mục xếp trước).
+
+### 4c. Khớp game theo bằng chứng (blocklist v2)
+
+Danh mục `game-blocklist.json` v2 bổ sung `sha256`, `paths` (glob), `signers` (chữ ký số), `process_names`. Thứ tự khớp mạnh → yếu: **hash → chữ ký + tên → đường dẫn → tên tiến trình → tên cài đặt → tên file**.
+
+- Bằng chứng mạnh (`hash`, `signer`, `path`, `process`) hoặc file cài đặt (`installer_name`) → **tự động từ chối** khi tải về.
+- Chỉ khớp tên file thực thi (`name`) → giữ `pending` + cảnh báo `game_file_suspected`, **không tự xóa** — tránh báo nhầm khi đang chơi game (lỗi test Roblox trước đây). Admin vẫn duyệt tay được nếu là báo nhầm.
+
 ## 5. Giám sát màn hình & điều khiển từ xa
 
 | Actor | Method | Path | Ghi chú |

@@ -263,3 +263,32 @@ input::placeholder, .auth-card form input::placeholder, .searchbox input::placeh
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* ==== RemoteTasks: #3 chạy lệnh từ xa & #4 đọc thư mục ==== */
+.remote-tasks { margin-top: 18px; padding: 14px; border: 1px solid var(--glass-line); border-radius: 12px; background: var(--glass-fill); }
+.remote-tasks > b { display: flex; align-items: center; gap: 7px; color: var(--glass-ink); font-size: 13px; }
+.remote-tasks-hint { margin: 6px 0 10px; color: var(--glass-muted); font-size: 11px; line-height: 1.5; }
+.remote-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.remote-row input { flex: 1; min-width: 0; padding: 8px 11px; border: 1px solid var(--glass-line); border-radius: 8px; background: var(--glass-solid); color: var(--glass-ink); font: 11px/1.4 ui-monospace, Consolas, monospace; }
+.remote-row input:focus { outline: 2px solid var(--glass-accent); outline-offset: -1px; }
+.remote-list { max-height: 320px; overflow: auto; margin-top: 10px; display: grid; gap: 8px; }
+.remote-item { padding: 10px 12px; border: 1px solid var(--glass-line); border-radius: 9px; background: var(--glass-strong); }
+.remote-item header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.remote-kind { padding: 2px 6px; border-radius: 5px; background: var(--glass-tint); color: var(--glass-accent); font-size: 9px; font-weight: 700; letter-spacing: .6px; }
+.remote-payload { flex: 1; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--glass-ink); font: 10px ui-monospace, Consolas, monospace; }
+.remote-status { padding: 2px 7px; border-radius: 99px; font-size: 9px; font-weight: 700; }
+.remote-status.pending, .remote-status.running { background: #fdf3d7; color: #8a6116; }
+.remote-status.done { background: #dff3e4; color: #1d6b34; }
+.remote-status.failed, .remote-status.denied { background: #fde2e2; color: #8f2323; }
+.remote-status.cancelled { background: var(--glass-tint); color: var(--glass-muted); }
+.remote-output { margin: 8px 0 0; padding: 8px 10px; max-height: 180px; overflow: auto; border-radius: 7px; background: #10202f; color: #cfe6ff; font: 10px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+.remote-output.error { background: #2c1215; color: #ffc9c9; }
+.remote-dir { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.dir-entry { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--glass-line); border-radius: 7px; background: var(--glass-solid); color: var(--glass-muted); font-size: 10px; cursor: default; }
+.dir-entry.dir { color: var(--glass-accent); cursor: pointer; }
+.dir-entry.dir:hover { border-color: var(--glass-accent); }
+.dir-entry small { color: var(--glass-control); }
+.remote-item footer { display: flex; justify-content: space-between; margin-top: 8px; color: var(--glass-control); font-size: 9px; }
+.remote-empty { color: var(--glass-control); }
+.spin { animation: sac-spin 1s linear infinite; }
+@keyframes sac-spin { to { transform: rotate(360deg); } }

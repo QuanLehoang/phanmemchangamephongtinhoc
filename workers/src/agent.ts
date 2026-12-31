@@ -1,6 +1,6 @@
 import { logActivityStatement } from './core';
 import { sha256Hex } from './crypto';
-import { classifyInstalledGame, matchGameFile } from './games';
+import { classifyInstalledGame, matchGameEvidence, shouldAutoBlock } from './games';
 import { ensureSeeded } from './seed';
 import { badRequest, conflict, json, noContent, readJson } from './http';
 import type { AgentIdentity, Ctx } from './types';
@@ -80,13 +80,22 @@ export async function recordDownload({ req, env }: Ctx, agent: AgentIdentity): P
   if (!['clean', 'threat', 'unavailable', 'error'].includes(scanStatus)) throw badRequest('invalid scan status');
   if (originalPath.length > 2048 || quarantinePath.length > 2048) throw badRequest('file path too long');
 
-  const blockedGame = matchGameFile(fileName);
-  const autoReason = blockedGame ? `Tự động từ chối theo danh sách game: ${blockedGame.name}.` : null;
+  // Khớp game theo 5 lớp bằng chứng (hash → chữ ký → đường dẫn → tiến trình → tên).
+  // Chỉ bằng chứng mạnh hoặc file cài đặt mới tự động từ chối; khớp tên file thực thi
+  // alone giữ nguyên trạng thái chờ duyệt + cảnh báo (tránh báo nhầm khi đang chơi game).
+  const evidence = matchGameEvidence({ fileName, filePath: originalPath, sha256: sha256.toLowerCase() });
+  const autoReject = evidence ? shouldAutoBlock(evidence.strength) : false;
+  const weakMatch = evidence && !autoReject ? evidence : null;
+  const autoReason = evidence && autoReject
+    ? `Tự động từ chối theo danh sách game: ${evidence.game.name} (khớp ${evidence.strength}).`
+    : null;
   const scanDetail = autoReason
     ? (rawScanDetail ? `${rawScanDetail} ${autoReason}` : autoReason)
-    : rawScanDetail;
-  const status = blockedGame ? 'rejected' : 'pending';
-  const reviewedAt = blockedGame ? nowIso() : null;
+    : weakMatch
+      ? (rawScanDetail ? `${rawScanDetail} Cảnh báo: tên file khớp game ${weakMatch.game.name}, chờ quản trị viên duyệt.` : `Cảnh báo: tên file khớp game ${weakMatch.game.name}, chờ quản trị viên duyệt.`)
+      : rawScanDetail;
+  const status = autoReject ? 'rejected' : 'pending';
+  const reviewedAt = autoReject ? nowIso() : null;
   const lowerHash = sha256.toLowerCase();
 
   const inserted = await env.DB.prepare('INSERT OR IGNORE INTO download_requests(id,computer_id,file_name,original_path,quarantine_path,size_bytes,sha256,detected_at,scan_status,scan_detail,status,reviewed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
@@ -95,10 +104,13 @@ export async function recordDownload({ req, env }: Ctx, agent: AgentIdentity): P
     const statements: D1PreparedStatement[] = [
       logActivityStatement(env.DB, 'system', 'download_quarantined', fileName),
     ];
-    if (blockedGame) {
+    if (evidence && autoReject) {
       statements.push(logActivityStatement(env.DB, 'system', 'game_download_auto_rejected', fileName));
       statements.push(env.DB.prepare("INSERT OR IGNORE INTO device_events(computer_id,event_type,severity,summary,details,dedupe_key) VALUES(?,'game_file_auto_blocked','warning',?,?,?)")
-        .bind(agent.computer_id, `Đã tự động chặn file game ${blockedGame.name}`, `${fileName} · SHA-256 ${sha256}`, `game-file:${lowerHash}`));
+        .bind(agent.computer_id, `Đã tự động chặn file game ${evidence.game.name}`, `${fileName} · SHA-256 ${sha256} · khớp ${evidence.strength}`, `game-file:${lowerHash}`));
+    } else if (weakMatch) {
+      statements.push(env.DB.prepare("INSERT OR IGNORE INTO device_events(computer_id,event_type,severity,summary,details,dedupe_key) VALUES(?,'game_file_suspected','info',?,?,?)")
+        .bind(agent.computer_id, `Tên file nghi game ${weakMatch.game.name}, chờ duyệt`, `${fileName} · chỉ khớp tên file, không tự động xóa`, `game-suspect:${lowerHash}`));
     }
     if (scanStatus === 'threat') {
       statements.push(env.DB.prepare("INSERT INTO device_events(computer_id,event_type,severity,summary,details) VALUES(?,'malware_detected','critical',?,?)")

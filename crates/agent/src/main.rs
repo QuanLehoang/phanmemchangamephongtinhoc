@@ -27,6 +27,12 @@ struct Event { event_type: String, severity: String, summary: String, details: O
 #[derive(Clone)]
 struct SeenFile { size: u64, modified: Option<SystemTime>, stable_scans: u8 }
 
+// ==== Remote tasks: #3 chạy lệnh từ xa & #4 đọc thư mục từ máy giáo viên ====
+#[derive(Deserialize)]
+struct RemoteTask { id: String, kind: String, payload: serde_json::Value }
+#[derive(Serialize)]
+struct TaskResult { status: String, result: serde_json::Value, exit_code: Option<i32> }
+
 fn main() -> Result<()> {
     let config_path = env::var_os("SAC_AGENT_CONFIG").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData\THCSKL\Agent\agent.json"));
     let config = sac_agent::load_runtime_config(config_path.clone(), "Agent token is invalid")?;
@@ -46,6 +52,7 @@ fn main() -> Result<()> {
     loop {
         if let Err(error) = retry_reports(&client, &base, &config.token, &manifests) { eprintln!("report retry: {error:#}"); }
         if let Err(error) = apply_decisions(&client, &base, &config.token, &allowlist, &quarantine, &roots, &mut hashes) { eprintln!("decision poll: {error:#}"); }
+        if let Err(error) = poll_tasks(&client, &base, &config.token) { eprintln!("remote tasks: {error:#}"); }
         if let Err(error) = scan_downloads(&client, &base, &config.token, &quarantine, &manifests, &roots, &mut seen, &hashes) { eprintln!("download scan: {error:#}"); }
         if last_heartbeat.elapsed() >= Duration::from_secs(60) {
             if let Err(error) = send_heartbeat(&client, &base, &config.token) { eprintln!("heartbeat: {error:#}"); }
@@ -176,6 +183,83 @@ fn apply_decisions(client: &Client, base: &str, token: &str, allowlist: &Path, q
         }
     }
     Ok(())
+}
+
+// Kéo task từ server (chạy lệnh / đọc thư mục), thực thi và báo kết quả về.
+fn poll_tasks(client: &Client, base: &str, token: &str) -> Result<()> {
+    let response = client.get(format!("{base}/api/agent/tasks")).bearer_auth(token).send()?;
+    if !response.status().is_success() { return Ok(()); }
+    let tasks: Vec<RemoteTask> = response.json()?;
+    for task in tasks {
+        let result = execute_task(&task);
+        let _ = client.post(format!("{base}/api/agent/tasks/{}/result", task.id))
+            .bearer_auth(token).json(&result).send();
+    }
+    Ok(())
+}
+
+const MAX_LIST_DIR_ENTRIES: usize = 500;
+const MAX_COMMAND_OUTPUT_CHARS: usize = 20000;
+
+fn execute_task(task: &RemoteTask) -> TaskResult {
+    match task.kind.as_str() {
+        "command" => {
+            let command = task.payload.get("command").and_then(|v| v.as_str()).unwrap_or_default().trim();
+            if command.is_empty() {
+                return TaskResult { status: "denied".into(), result: serde_json::json!({"error": "Lệnh trống"}), exit_code: Some(-1) };
+            }
+            match Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command])
+                .output()
+            {
+                Ok(output) => {
+                    let stdout: String = String::from_utf8_lossy(&output.stdout).chars().take(MAX_COMMAND_OUTPUT_CHARS).collect();
+                    let stderr: String = String::from_utf8_lossy(&output.stderr).chars().take(MAX_COMMAND_OUTPUT_CHARS / 2).collect();
+                    let code = output.status.code().unwrap_or(-1);
+                    let status = if output.status.success() { "done" } else { "failed" };
+                    TaskResult { status: status.into(), result: serde_json::json!({ "stdout": stdout, "stderr": stderr }), exit_code: Some(code) }
+                }
+                Err(error) => TaskResult { status: "failed".into(), result: serde_json::json!({"error": error.to_string()}), exit_code: Some(-1) },
+            }
+        }
+        "list_dir" => {
+            let path = task.payload.get("path").and_then(|v| v.as_str()).unwrap_or_default().trim();
+            if path.is_empty() {
+                return TaskResult { status: "denied".into(), result: serde_json::json!({"error": "Đường dẫn trống"}), exit_code: Some(-1) };
+            }
+            match fs::read_dir(path) {
+                Ok(entries) => {
+                    let mut items: Vec<serde_json::Value> = entries
+                        .flatten()
+                        .take(MAX_LIST_DIR_ENTRIES)
+                        .map(|entry| {
+                            let meta = entry.metadata().ok();
+                            serde_json::json!({
+                                "name": entry.file_name().to_string_lossy(),
+                                "is_dir": meta.as_ref().map(|m| m.is_dir()).unwrap_or(false),
+                                "size_bytes": meta.as_ref().map(|m| m.len()).unwrap_or(0),
+                            })
+                        })
+                        .collect();
+                    items.sort_by(|a, b| {
+                        let da = a.get("is_dir").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let db = b.get("is_dir").and_then(|v| v.as_bool()).unwrap_or(false);
+                        db.cmp(&da).then_with(|| {
+                            a.get("name").and_then(|v| v.as_str()).unwrap_or_default()
+                                .cmp(b.get("name").and_then(|v| v.as_str()).unwrap_or_default())
+                        })
+                    });
+                    TaskResult { status: "done".into(), result: serde_json::json!({ "path": path, "entries": items }), exit_code: Some(0) }
+                }
+                Err(error) => TaskResult {
+                    status: "failed".into(),
+                    result: serde_json::json!({ "path": path, "error": format!("{error}") }),
+                    exit_code: Some(-1),
+                },
+            }
+        }
+        _ => TaskResult { status: "denied".into(), result: serde_json::json!({"error": "Loại task không hỗ trợ"}), exit_code: Some(-1) },
+    }
 }
 
 fn send_heartbeat(client: &Client, base: &str, token: &str) -> Result<()> {

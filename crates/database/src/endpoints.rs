@@ -162,15 +162,29 @@ pub async fn record_download(pool: &SqlitePool, computer_id: &str, report: Agent
     anyhow::ensure!(report.sha256.len() == 64 && report.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "invalid SHA-256");
     anyhow::ensure!(matches!(report.scan_status.as_str(), "clean"|"threat"|"unavailable"|"error"), "invalid scan status");
     anyhow::ensure!(report.original_path.len() <= 2048 && report.quarantine_path.len() <= 2048, "file path too long");
-    let blocked_game=sac_core::match_game_file(&report.file_name);
+    // Khớp game theo 5 lớp bằng chứng (hash → chữ ký → đường dẫn → tiến trình → tên).
+    // Chỉ bằng chứng mạnh hoặc file cài đặt mới tự động từ chối; khớp tên file thực thi
+    // alone giữ pending + cảnh báo (tránh báo nhầm khi đang chơi game).
+    let evidence=sac_core::match_game_evidence(&sac_core::GameEvidence{
+        file_name:Some(&report.file_name),
+        file_path:Some(&report.original_path),
+        sha256:Some(&report.sha256),
+        ..Default::default()
+    });
+    let auto_reject=evidence.as_ref().map(|m|sac_core::should_auto_block(m.strength)).unwrap_or(false);
+    let blocked_game=if auto_reject{evidence.as_ref().map(|m|&m.game)}else{None};
+    let weak_match=if !auto_reject{evidence.as_ref()}else{None};
     let auto_reason=blocked_game.map(|game|format!("Tự động từ chối theo danh sách game: {}.",game.name));
-    let scan_detail=match (&report.scan_detail,&auto_reason) {
-        (Some(detail),Some(reason))=>Some(format!("{detail} {reason}")),
-        (None,Some(reason))=>Some(reason.clone()),
-        (detail,None)=>detail.clone(),
+    let warn_reason=weak_match.map(|m|format!("Cảnh báo: tên file khớp game {}, chờ quản trị viên duyệt.",m.game.name));
+    let scan_detail=match (&report.scan_detail,&auto_reason,&warn_reason) {
+        (Some(detail),Some(reason),_)=>Some(format!("{detail} {reason}")),
+        (None,Some(reason),_)=>Some(reason.clone()),
+        (Some(detail),None,Some(warn))=>Some(format!("{detail} {warn}")),
+        (None,None,Some(warn))=>Some(warn.clone()),
+        (detail,None,None)=>detail.clone(),
     };
-    let status=if blocked_game.is_some(){"rejected"}else{"pending"};
-    let reviewed_at=blocked_game.map(|_|Utc::now().to_rfc3339());
+    let status=if auto_reject{"rejected"}else{"pending"};
+    let reviewed_at=if auto_reject{Some(Utc::now().to_rfc3339())}else{None};
     let mut tx = pool.begin().await?;
     let inserted = sqlx::query("INSERT OR IGNORE INTO download_requests(id,computer_id,file_name,original_path,quarantine_path,size_bytes,sha256,detected_at,scan_status,scan_detail,status,reviewed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
         .bind(&report.id).bind(computer_id).bind(&report.file_name).bind(&report.original_path).bind(&report.quarantine_path)
@@ -181,6 +195,9 @@ pub async fn record_download(pool: &SqlitePool, computer_id: &str, report: Agent
             sqlx::query("INSERT INTO activity_log(action,subject) VALUES('game_download_auto_rejected',?)").bind(&report.file_name).execute(&mut *tx).await?;
             sqlx::query("INSERT OR IGNORE INTO device_events(computer_id,event_type,severity,summary,details,dedupe_key) VALUES(?,'game_file_auto_blocked','warning',?,?,?)")
                 .bind(computer_id).bind(format!("Đã tự động chặn file game {}",game.name)).bind(format!("{} · SHA-256 {}",report.file_name,report.sha256)).bind(format!("game-file:{}",report.sha256.to_ascii_lowercase())).execute(&mut *tx).await?;
+        } else if let Some(m)=weak_match {
+            sqlx::query("INSERT OR IGNORE INTO device_events(computer_id,event_type,severity,summary,details,dedupe_key) VALUES(?,'game_file_suspected','info',?,?,?)")
+                .bind(computer_id).bind(format!("Tên file nghi game {}, chờ duyệt",m.game.name)).bind(format!("{} · chỉ khớp tên file, không tự động xóa",report.file_name)).bind(format!("game-suspect:{}",report.sha256.to_ascii_lowercase())).execute(&mut *tx).await?;
         }
         if report.scan_status == "threat" {
             sqlx::query("INSERT INTO device_events(computer_id,event_type,severity,summary,details) VALUES(?,'malware_detected','critical',?,?)")
@@ -220,7 +237,8 @@ async fn auto_reject_pending_game_downloads(pool:&SqlitePool)->anyhow::Result<()
         let computer_id:String=row.try_get("computer_id")?;
         let file_name:String=row.try_get("file_name")?;
         let hash:String=row.try_get("sha256")?;
-        let Some(game)=sac_core::match_game_file(&file_name) else { continue };
+        let Some(game)=sac_core::match_game_evidence(&sac_core::GameEvidence{file_name:Some(&file_name),sha256:Some(&hash),..Default::default()})
+            .filter(|m|sac_core::should_auto_block(m.strength)).map(|m|m.game) else { continue };
         let reason=format!("Tự động từ chối theo danh sách game: {}.",game.name);
         let update=sqlx::query("UPDATE download_requests SET status='rejected',reviewed_at=?,scan_detail=CASE WHEN scan_detail IS NULL OR trim(scan_detail)='' THEN ? ELSE scan_detail || ' ' || ? END WHERE id=? AND status='pending'")
             .bind(Utc::now().to_rfc3339()).bind(&reason).bind(&reason).bind(&id).execute(pool).await?;
@@ -279,7 +297,10 @@ pub async fn decide_download(pool: &SqlitePool, request_id: &str, decision: &str
     anyhow::ensure!(status == "pending", "Yêu cầu này đã được xử lý");
     let file_name:String=row.try_get("file_name")?;
     if decision=="approved" {
-        anyhow::ensure!(sac_core::match_game_file(&file_name).is_none(),"Tệp này thuộc danh sách game chặn mặc định và không thể được cho phép");
+        // Chỉ chặn duyệt khi có bằng chứng mạnh; file chỉ trùng tên thực thi vẫn cho admin duyệt nếu báo nhầm.
+        let hash_for_match:String=row.try_get("sha256")?;
+        let m=sac_core::match_game_evidence(&sac_core::GameEvidence{file_name:Some(&file_name),sha256:Some(&hash_for_match),..Default::default()});
+        anyhow::ensure!(!m.map(|m|sac_core::should_auto_block(m.strength)).unwrap_or(false),"Tệp này thuộc danh sách game chặn mặc định và không thể được cho phép");
     }
     let scan: String = row.try_get("scan_status")?;
     if decision == "approved" && scan != "clean" { bail!("Chỉ được cho phép file sau khi quét xác nhận sạch"); }

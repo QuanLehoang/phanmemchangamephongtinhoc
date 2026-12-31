@@ -9,6 +9,7 @@ import {
 import { api, clearAuth, configuredServerBase, getAuthToken, getCachedUser, getServerBase, resolveServerOrigin, saveAuth, saveServerBase, schoolApiBase, type ApplicationPolicy, type ApplicationPolicyInput, type ApplicationRequest, type AuthSession, type AuthUser, type Computer as Pc, type Dashboard, type Room, type DownloadRequest as DownloadItem, type DeviceEnrollment, type DeviceEvent, type DetectedGame, type InstalledApplication, type StudentComputer } from '../api'
 import { ApplicationPoliciesView, ApplicationRequestsView, ApplicationsView, DetectedGamesView, SecurityAlertsView, StudentGameAlertsView } from './ApplicationControl'
 import { ScreenSharingView } from './ScreenSharing'
+import { RemoteTasks } from './RemoteTasks'
 import { LessonReadinessView } from './LessonReadiness'
 import { GlassDialog } from './GlassDialog'
 
@@ -874,6 +875,7 @@ function ComputerDetails({ computer, rooms, canManage, onClose, onDelete, onSave
         {codeError && <div className="form-error" role="alert">{codeError}</div>}
       </div>}
     </form> : <div className="read-only-room">Phòng máy: <b>{computer.room || 'Chưa phân phòng'}</b><button className="btn secondary" onClick={onClose}>Đóng</button></div>}
+    <RemoteTasks computerId={computer.id} online={computer.status === 'online'} />
   </Modal>
 }
 

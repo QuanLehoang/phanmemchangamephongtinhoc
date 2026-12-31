@@ -59,7 +59,7 @@ function ScreenImage({ computerId, alt }: { computerId: string; alt: string }) {
       try { const next = await api.screenFrame(computerId); if (!live) { URL.revokeObjectURL(next); return }; oldUrl && URL.revokeObjectURL(oldUrl); oldUrl = next; setUrl(next); setFresh(true) }
       catch { if (live) setFresh(false) }
     }
-    void update(); const timer = window.setInterval(() => void update(), 1000)
+    void update(); const timer = window.setInterval(() => void update(), 450)
     return () => { live = false; window.clearInterval(timer); oldUrl && URL.revokeObjectURL(oldUrl) }
   }, [computerId])
   return url ? <img className="screen-frame" src={url} alt={alt} /> : <div className="screen-placeholder"><Monitor size={33}/><span>{fresh ? 'Đang nhận hình ảnh…' : 'Chờ khung hình đầu tiên…'}</span></div>

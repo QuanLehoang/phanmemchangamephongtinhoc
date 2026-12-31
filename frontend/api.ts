@@ -31,6 +31,14 @@ export type Activity = {
 }
 
 export type Room = { id: string; name: string; computer_count: number; join_code?: string | null }
+export type RemoteTask = {
+  id: string; computer_id: string; kind: 'command' | 'list_dir'
+  payload: { command?: string; path?: string }
+  status: 'pending' | 'running' | 'done' | 'failed' | 'denied' | 'cancelled'
+  result: { stdout?: string; stderr?: string; error?: string; path?: string; entries?: DirEntry[] } | null
+  exit_code: number | null; created_by: string; created_at: string; completed_at: string | null
+}
+export type DirEntry = { name: string; is_dir: boolean; size_bytes: number }
 export type ScreenSession = { id: string; computer_id: string; hostname: string; room: string | null; teacher: string; mode: 'view' | 'control'; status: 'pending' | 'active'; created_at: string; expires_at: string }
 export type ScreenControlCommand = { kind: 'move' | 'click' | 'key' | 'scroll'; x?: number; y?: number; button?: 'left' | 'right'; key?: string; delta?: number }
 export type DownloadRequest = {
@@ -202,6 +210,10 @@ export const api = {
   acknowledgeDeviceEvent: (id: number) => request<void>(`/device-events/${id}/acknowledge`, { method: 'POST' }),
   issueDeviceCode: (computerId: string) => request<{ device_code: string }>(`/computers/${computerId}/device-code`, { method: 'POST' }),
   setupDevice: (device_code: string, hostname: string) => request<{ agent_token: string; screen_token: string }>('/devices/setup', { method: 'POST', body: JSON.stringify({ device_code, hostname }) }),
+  createTask: (computerId: string, kind: 'command' | 'list_dir', payload: { command?: string; path?: string }) =>
+    request<RemoteTask>(`/computers/${computerId}/tasks`, { method: 'POST', body: JSON.stringify({ kind, payload }) }),
+  listTasks: (computerId: string) => request<RemoteTask[]>(`/computers/${computerId}/tasks`),
+  cancelTask: (computerId: string, taskId: string) => request<void>(`/computers/${computerId}/tasks/${taskId}`, { method: 'DELETE' }),
   screenSessions: () => request<ScreenSession[]>('/screens/sessions'),
   createScreenSession: (computer_id: string, mode: 'view' | 'control') => request<ScreenSession>('/screens/sessions', { method: 'POST', body: JSON.stringify({ computer_id, mode }) }),
   endScreenSession: (id: string) => request<void>(`/screens/sessions/${id}`, { method: 'DELETE' }),

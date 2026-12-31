@@ -1,5 +1,5 @@
 import { requireManager } from './core';
-import { matchGameFile } from './games';
+import { matchGameEvidence, shouldAutoBlock } from './games';
 import { badRequest, conflict, json, noContent, notFound, readJson } from './http';
 import { ensureSeeded } from './seed';
 import type { AuthUser, Ctx, StudentIdentity } from './types';
@@ -34,7 +34,10 @@ export async function decideDownload({ req, env, params }: Ctx, user: AuthUser):
   if (!row) throw notFound();
   if (row.status !== 'pending') throw conflict('Yêu cầu này đã được xử lý');
   if (decision === 'approved') {
-    if (matchGameFile(row.file_name)) throw badRequest('Tệp này thuộc danh sách game chặn mặc định và không thể được cho phép');
+    // Chỉ chặn duyệt khi có bằng chứng mạnh (hash/đường dẫn/tên cài đặt); file chỉ trùng
+    // tên file thực thi vẫn cho phép admin duyệt nếu đó là báo nhầm.
+    const match = matchGameEvidence({ fileName: row.file_name, sha256: row.sha256 });
+    if (match && shouldAutoBlock(match.strength)) throw badRequest('Tệp này thuộc danh sách game chặn mặc định và không thể được cho phép');
     if (row.scan_status !== 'clean') throw badRequest('Chỉ được cho phép file sau khi quét xác nhận sạch');
     const blocked = await db.prepare("SELECT 1 AS x FROM application_policies WHERE enabled=1 AND effect='block' AND mode='block' AND sha256=? COLLATE NOCASE AND ((scope_type='school') OR (scope_type='computer' AND scope_value=?) OR (scope_type='room' AND scope_value=?)) LIMIT 1")
       .bind(row.sha256, row.computer_id, row.room).first();
